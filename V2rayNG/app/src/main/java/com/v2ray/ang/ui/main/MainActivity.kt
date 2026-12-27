@@ -106,6 +106,7 @@ class MainActivity : HelperBaseComponentActivity() {
                     MainAction.ImportQRcode -> importQRcode()
                     MainAction.ImportClipboard -> importClipboard()
                     MainAction.ImportConfigLocal -> importConfigLocal()
+                    MainAction.OpenNearbyShare -> openNearbyShare()
                     is MainAction.ImportManually -> importManually(action.type)
                     MainAction.RestartService -> LauncherManager.restartServiceOrStart(this, ::requestServiceStart)
                     MainAction.LocateSelectedServer -> mainViewModel.triggerLocateSelectedServer()
@@ -232,6 +233,10 @@ class MainActivity : HelperBaseComponentActivity() {
                 LogUtil.e(AppConfig.TAG, "Failed to read content from URI", e)
             }
         }
+    }
+
+    private fun openNearbyShare() {
+        settingsActivityLauncher.launch(Intent(this, NearbySharingActivity::class.java))
     }
 
     private fun editServer(guid: String, profile: ProfileItem) {

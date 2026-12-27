@@ -1,9 +1,13 @@
 # === V2rayNG Core Builder Makefile ===
 # Optimized for MSYS2 UCRT64 Environment with Precise Path Detection
 
+# Every recipe is a multi-line shell block: run it in one shell instead of line by line.
+SHELL := /bin/sh
+.ONESHELL:
+
 # --- PROPERTY LOADER ---
 # Load dynamic environment configurations safely from V2rayNG/local.properties
-LOCAL_PROPS := $(CURDIR)/V2rayNG/local.properties
+LOCAL_PROPS := $(CURDIR)/V2rayNG/msys.properties
 get_prop = $(shell grep -E "^$(1)=" $(LOCAL_PROPS) 2>/dev/null | cut -d'=' -f2- | tr -d '\r')
 
 # --- ENVIRONMENT CONFIGURATION ---
@@ -31,7 +35,7 @@ export GOSUMDB     := sum.golang.google.cn
 
 # --- PATH INJECTION ---
 # Ensure GOPATH/bin is in the MSYS PATH so native commands find installed binaries
-export PATH := $(GOPATH_MSYS)/bin:/c/Program Files/Go/bin:/c/Go/bin:$(JAVA_HOME_BIN):$(PATH)
+export PATH := $(GOPATH_MSYS)/bin:/c/Program Files/Go/bin:/c/Go/bin:/c/Program Files/Git/mingw64/bin:$(JAVA_HOME_BIN):$(PATH)
 
 # --- NDK SETUP ---
 ifeq ($(OS),Windows_NT)

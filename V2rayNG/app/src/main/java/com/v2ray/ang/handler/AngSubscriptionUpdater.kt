@@ -6,6 +6,7 @@ import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.smartpool.gist.GistAutoRuleProvider
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -88,6 +89,7 @@ object AngSubscriptionUpdater {
             it.subscription.lastUpdated = System.currentTimeMillis()
             com.v2ray.ang.smartpool.SubscriptionUpdateCoordinator.markUpdated(it.guid)
             MmkvManager.encodeSubscription(it.guid, it.subscription)
+            ensureAutoGroupPools(it.guid, it.subscription)
             SubscriptionUpdateResult(configCount = count, successCount = 1)
         } else {
             SubscriptionUpdateResult(failureCount = 1)
@@ -126,6 +128,21 @@ object AngSubscriptionUpdater {
         val subItem = SubscriptionItem(remarks = uri.fragment ?: "import sub", url = url)
         MmkvManager.encodeSubscription("", subItem)
         return 1
+    }
+
+    /**
+     * Materialises the auto-group rules of a subscription into Smart Pool profiles after its nodes
+     * were refreshed: local rules plus the rules of its Gist, mapped by
+     * [GistAutoRuleProvider.ensureSmartPoolRulesFor]. Subscriptions without rules and without a
+     * rules Gist never reach the provider, so the update path of everybody else is unchanged.
+     *
+     * The call is a plain function call on the caller's IO dispatcher (no coroutine is started),
+     * and a failure is logged instead of failing the update.
+     */
+    private fun ensureAutoGroupPools(subId: String, subscription: SubscriptionItem) {
+        if (subscription.autoGroupRules.isEmpty() && subscription.autoGroupGistUrl.isNullOrBlank()) return
+        runCatching { GistAutoRuleProvider.ensureSmartPoolRulesFor(subId) }
+            .onFailure { LogUtil.w(AppConfig.TAG, "Auto-group rules of a subscription were not materialised", it) }
     }
 
     fun removeInvalidServer(subId: String) {

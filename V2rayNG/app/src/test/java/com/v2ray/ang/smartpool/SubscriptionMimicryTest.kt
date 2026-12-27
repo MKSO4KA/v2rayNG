@@ -1,10 +1,13 @@
 package com.v2ray.ang.smartpool
 
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.util.JsonUtil
 import okhttp3.Request
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class SubscriptionMimicryTest {
@@ -49,5 +52,113 @@ class SubscriptionMimicryTest {
         val profile = sub.toMimicryProfile()
         assertEquals(MimicryProfile.HAPP_DEFAULT.model, profile.model)
         assertEquals(MimicryProfile.HAPP_DEFAULT.hwid, profile.hwid)
+    }
+
+    @Test
+    fun testMimicryPresetsRoundTrip() {
+        val presets = listOf(
+            MimicryProfile.HAPP_DEFAULT.copy(name = "Happ"),
+            MimicryProfile(
+                userAgent = "ua/1.0",
+                model = "Pixel 9",
+                hwid = "ABC123",
+                os = "Android",
+                osVer = "Android 15",
+                appVer = "1.2.3",
+                encoding = "gzip",
+                locale = "ru-RU",
+                lang = "ru",
+                name = "Custom"
+            )
+        )
+
+        val json = MmkvManager.encodeMimicryPresetsJson(presets)
+        val restored = MmkvManager.decodeMimicryPresetsJson(json)
+
+        assertEquals(2, restored.size)
+        assertEquals("Happ", restored[0].name)
+        assertEquals(MimicryProfile.HAPP_DEFAULT.userAgent, restored[0].userAgent)
+        assertEquals("Custom", restored[1].name)
+        assertEquals("Pixel 9", restored[1].model)
+        assertEquals(presets, restored.toList())
+    }
+
+    @Test
+    fun testMimicryPresetsEmptyAndBlankJson() {
+        assertTrue(MmkvManager.decodeMimicryPresetsJson(null).isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("").isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("   ").isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("[]").isEmpty())
+        assertEquals("[]", MmkvManager.encodeMimicryPresetsJson(emptyList()))
+    }
+
+    @Test
+    fun testMimicryPresetsBrokenJsonIsSafe() {
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("not json").isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("[{").isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("{\"name\":\"single\"}").isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("[null]").isEmpty())
+        assertTrue(MmkvManager.decodeMimicryPresetsJson("[\"text\"]").isEmpty())
+    }
+
+    @Test
+    fun testMimicryPresetsNormalizesMasterLegacyShape() {
+        val legacy = """[{"name":"Legacy","userAgent":"v2raytun/android","model":"POCO","hwid":null,"os":null,"osVer":null,"appVer":null,"encoding":null,"locale":null,"lang":null}]"""
+
+        val restored = MmkvManager.decodeMimicryPresetsJson(legacy)
+
+        assertEquals(1, restored.size)
+        val preset = restored[0]
+        assertEquals("Legacy", preset.name)
+        assertEquals("v2raytun/android", preset.userAgent)
+        assertEquals("POCO", preset.model)
+        assertEquals("", preset.hwid)
+        assertEquals("Android", preset.os)
+        assertEquals("", preset.osVer)
+        assertEquals("", preset.appVer)
+        assertEquals("gzip", preset.encoding)
+        assertEquals("", preset.locale)
+        assertEquals("", preset.lang)
+    }
+
+    @Test
+    fun testMimicryPresetsDecodeDropsUnnamedAndDuplicates() {
+        val json = """[{"name":"","userAgent":"a"},{"name":"Dup","userAgent":"first"},{"name":"dup","userAgent":"second"}]"""
+
+        val restored = MmkvManager.decodeMimicryPresetsJson(json)
+
+        assertEquals(1, restored.size)
+        assertEquals("Dup", restored[0].name)
+        assertEquals("first", restored[0].userAgent)
+    }
+
+    @Test
+    fun testMimicryPresetsUpsertAndRemove() {
+        var presets: List<MimicryProfile> = emptyList()
+        presets = MimicryPresets.upsert(presets, MimicryProfile(name = "  First ", userAgent = "ua-1"))
+        assertEquals(listOf("First"), presets.map { it.name })
+
+        presets = MimicryPresets.upsert(presets, MimicryProfile(name = "first", userAgent = "ua-2"))
+        assertEquals(1, presets.size)
+        assertEquals("first", presets[0].name)
+        assertEquals("ua-2", presets[0].userAgent)
+
+        presets = MimicryPresets.upsert(presets, MimicryProfile(name = "   ", userAgent = "ua-3"))
+        assertEquals(1, presets.size)
+
+        presets = MimicryPresets.upsert(presets, MimicryProfile(name = "Second", userAgent = "ua-4"))
+        assertEquals(listOf("first", "Second"), presets.map { it.name })
+
+        val removed = MimicryPresets.remove(presets, "FIRST")
+        assertEquals(listOf("Second"), removed.map { it.name })
+        assertFalse(removed.any { it.name == "first" })
+        assertEquals(2, MimicryPresets.remove(presets, "  ").size)
+    }
+
+    @Test
+    fun testMimicryPresetsLabelFallsBackToUserAgent() {
+        assertEquals("Happ", MimicryPresets.label(MimicryProfile(name = "Happ", userAgent = "ua")))
+        assertEquals("ua", MimicryPresets.label(MimicryProfile(userAgent = "ua", model = "m")))
+        assertEquals("m", MimicryPresets.label(MimicryProfile(userAgent = " ", model = "m")))
     }
 }

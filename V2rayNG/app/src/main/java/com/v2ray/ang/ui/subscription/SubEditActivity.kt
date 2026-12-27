@@ -1,7 +1,9 @@
 package com.v2ray.ang.ui.subscription
 
+import android.content.Intent
 import android.os.Bundle
 import android.text.TextUtils
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -23,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
@@ -34,12 +37,14 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
+import com.v2ray.ang.smartpool.MimicryProfile
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.ui.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
 import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+import com.v2ray.ang.ui.compose.SettingsMenuItem
 import com.v2ray.ang.ui.compose.SettingsSwitchItem
 import com.v2ray.ang.ui.compose.verticalScrollbar
 import com.v2ray.ang.util.Utils
@@ -48,6 +53,7 @@ import kotlinx.coroutines.launch
 
 class SubEditActivity : BaseComponentActivity() {
     private val editSubId by lazy { intent.getStringExtra("subId").orEmpty() }
+    private val viewModel: SubEditViewModel by viewModels()
     private lateinit var suggestions: List<String>
     private lateinit var subItem: SubscriptionItem
 
@@ -64,10 +70,21 @@ class SubEditActivity : BaseComponentActivity() {
 
     @Composable
     override fun ScreenContent() {
+        val mimicryPresets by viewModel.mimicryPresets.collectAsStateWithLifecycle()
         SubEditScreen(
             editSubId = editSubId,
             initial = subItem,
             profileSuggestions = suggestions,
+            mimicryPresets = mimicryPresets,
+            onSaveMimicryPreset = { preset -> viewModel.saveMimicryPreset(preset) },
+            onDeleteMimicryPreset = { name -> viewModel.deleteMimicryPreset(name) },
+            onManageAutoGroups = if (editSubId.isNotEmpty()) {
+                {
+                    startActivity(
+                        Intent(this, AutoGroupRulesActivity::class.java).putExtra("subId", editSubId)
+                    )
+                }
+            } else null,
             onBackClick = { finish() },
             onSave = { saveServer(it) },
             onDelete = { deleteServer() }
@@ -116,6 +133,10 @@ fun SubEditScreen(
     editSubId: String,
     initial: SubscriptionItem,
     profileSuggestions: List<String>,
+    mimicryPresets: List<MimicryProfile>,
+    onSaveMimicryPreset: (MimicryProfile) -> Boolean,
+    onDeleteMimicryPreset: (String) -> Boolean,
+    onManageAutoGroups: (() -> Unit)? = null,
     onBackClick: () -> Unit,
     onSave: (SubscriptionItem) -> Boolean,
     onDelete: () -> Unit
@@ -143,6 +164,7 @@ fun SubEditScreen(
     var allowInsecureUrl by rememberSaveable { mutableStateOf(initial.allowInsecureUrl) }
     var prevProfile by rememberSaveable { mutableStateOf(initial.prevProfile ?: "") }
     var nextProfile by rememberSaveable { mutableStateOf(initial.nextProfile ?: "") }
+    var autoGroupGistUrl by rememberSaveable { mutableStateOf(initial.autoGroupGistUrl.orEmpty()) }
 
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     val confirmRemove = MmkvManager.decodeSettingsBool(AppConfig.PREF_CONFIRM_REMOVE, false)
@@ -169,6 +191,7 @@ fun SubEditScreen(
         subItem.prevProfile = prevProfile
         subItem.nextProfile = nextProfile
         subItem.allowInsecureUrl = allowInsecureUrl
+        subItem.autoGroupGistUrl = autoGroupGistUrl.trim()
         return subItem
     }
 
@@ -252,6 +275,9 @@ fun SubEditScreen(
                 onLocaleChange = { mimicryLocale = it },
                 lang = mimicryLang,
                 onLangChange = { mimicryLang = it },
+                presets = mimicryPresets,
+                onSavePreset = onSaveMimicryPreset,
+                onDeletePreset = onDeleteMimicryPreset,
                 onProfileApplied = { prof ->
                     userAgent = prof.userAgent
                     mimicryModel = prof.model
@@ -265,6 +291,18 @@ fun SubEditScreen(
                 }
             )
             FormTextField(stringResource(R.string.sub_setting_filter), filter, { filter = it })
+            onManageAutoGroups?.let { onManage ->
+                SettingsMenuItem(
+                    title = stringResource(R.string.sub_setting_auto_group_rules),
+                    subtitle = stringResource(R.string.sub_setting_auto_group_rules_summary),
+                    onClick = onManage
+                )
+                FormTextField(
+                    label = stringResource(R.string.sub_setting_auto_group_gist_url),
+                    value = autoGroupGistUrl,
+                    onValueChange = { autoGroupGistUrl = it }
+                )
+            }
             SettingsSwitchItem(
                 title = stringResource(R.string.sub_setting_enable),
                 checked = enabled,

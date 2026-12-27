@@ -18,6 +18,7 @@ object Utils {
     fun getClipboard(context: Context): String = EncodingUtils.getClipboard(context)
     fun setClipboard(context: Context, content: String) = EncodingUtils.setClipboard(context, content)
     fun decode(text: String?): String = EncodingUtils.decode(text)
+    fun tryDecodeBase64(text: String?): String? = EncodingUtils.tryDecodeBase64(text)
     fun encode(text: String, removePadding: Boolean = false): String = EncodingUtils.encode(text, removePadding)
     fun getUuid(): String = EncodingUtils.getUuid()
     fun decodeURIComponent(url: String): String = EncodingUtils.decodeURIComponent(url)

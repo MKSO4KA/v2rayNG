@@ -16,6 +16,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.smartpool.MimicryProfile
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.Utils
 
@@ -31,6 +32,7 @@ object MmkvManager {
     private const val KEY_SELECTED_SERVER = "SELECTED_SERVER"
     private const val KEY_ANG_CONFIGS = "ANG_CONFIGS"
     private const val KEY_SUB_SERVER_PREFIX = "SUB_SERVERS_"
+    private const val KEY_MIMICRY_PRESETS = "MIMICRY_PRESETS"
 
     val mainStorage by lazy { MMKV.mmkvWithID(ID_MAIN, MMKV.MULTI_PROCESS_MODE) }
     val profileFullStorage by lazy { MMKV.mmkvWithID(ID_PROFILE_FULL_CONFIG, MMKV.MULTI_PROCESS_MODE) }
@@ -261,6 +263,41 @@ object MmkvManager {
         if (!isInitialized) return defaultValue
         return settingsHandler.decodeBool(key, defaultValue)
     }
+
+    fun encodeMimicryPresets(presets: List<MimicryProfile>): Boolean {
+        if (!isInitialized) return false
+        return mainStorage.encode(KEY_MIMICRY_PRESETS, encodeMimicryPresetsJson(presets))
+    }
+
+    fun decodeMimicryPresets(): MutableList<MimicryProfile> {
+        if (!isInitialized) return mutableListOf()
+        return decodeMimicryPresetsJson(mainStorage.decodeString(KEY_MIMICRY_PRESETS))
+    }
+
+    internal fun encodeMimicryPresetsJson(presets: List<MimicryProfile>): String = JsonUtil.toJson(presets)
+
+    internal fun decodeMimicryPresetsJson(json: String?): MutableList<MimicryProfile> {
+        if (json.isNullOrBlank()) return mutableListOf()
+        val parsed = JsonUtil.fromJsonSafe(json, Array<MimicryProfile>::class.java) ?: return mutableListOf()
+        return parsed.filterNotNull()
+            .map { it.normalized() }
+            .filter { it.name.isNotBlank() }
+            .distinctBy { it.name.lowercase() }
+            .toMutableList()
+    }
+
+    private fun MimicryProfile.normalized(): MimicryProfile = MimicryProfile(
+        userAgent = userAgent.orEmpty().ifBlank { MimicryProfile().userAgent },
+        model = model.orEmpty(),
+        hwid = hwid.orEmpty(),
+        os = os.orEmpty().ifBlank { MimicryProfile().os },
+        osVer = osVer.orEmpty(),
+        appVer = appVer.orEmpty(),
+        encoding = encoding.orEmpty().ifBlank { MimicryProfile().encoding },
+        locale = locale.orEmpty(),
+        lang = lang.orEmpty(),
+        name = name.orEmpty().trim()
+    )
 
     @Composable
     fun rememberMmkvString(key: String, default: String = ""): MutableState<String> = settingsHandler.rememberMmkvString(key, default)

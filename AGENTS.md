@@ -1,0 +1,123 @@
+# AGENTS.md — repository agent guide
+
+Entry point for every agent working in `MKSO4KA/v2rayNG`. Before a task, read this file, then the
+scoped guides below for the paths you are about to touch.
+
+| Path | Guide |
+|---|---|
+| `V2rayNG/app/src/main/java/com/v2ray/ang/service/AGENTS.md` | service, daemon and service-adjacent code |
+| `V2rayNG/app/src/main/java/com/v2ray/ang/ui/AGENTS.md` | all UI code (`ui/**`) |
+
+Precedence: the root guide wins on anything it states; a scoped guide adds rules for its own paths
+and wins for its own paths on UI/service architecture. When they disagree about a fact, the root
+guide is the corrected one.
+
+`.github/copilot-instructions.md` is only an adapter and points back here — do not duplicate rules
+into it.
+
+## What this repository is
+
+Fork of v2rayNG: a V2Ray/Xray client for Android (Kotlin, Gradle, Compose for newer screens).
+
+| Branch | Contents |
+|---|---|
+| `clean-core` | the working line. SmartPool subsystem (`com.v2ray.ang.smartpool`), rebuilt config core (`com.v2ray.ang.core`), Compose UI packages (`ui/main`, `ui/server`, `ui/settings`, `ui/subscription`, `ui/base`, `ui/compose`), entity DTOs in `dto/entities`. |
+| `master` | fork features written against the older layout and not yet ported into `clean-core` (mimicry handler, QS-tile manager, auto groups, nearby sharing, MSYS2 build system). Read it for intent, not as a source of paths. |
+| `backup/clean-core-pre-merge` | snapshot of `clean-core` taken before the `master` port started. Never edit, only read. |
+
+Submodules `AndroidLibXrayLite` (Go core, builds `libv2ray.aar`) and `hev-socks5-tunnel` (C tun2socks)
+are part of the build; `git submodule update --init --recursive` is required once per checkout.
+
+## How work is organised
+
+Tasks bigger than a single-file edit go through the three-stage pipeline described in
+[`docs/WORKFLOW.md`](docs/WORKFLOW.md): **stage 1 recon + plan → stage 2 implementation → stage 3
+independent acceptance**, one agent per stage, strictly sequential, with a loop back to stage 1 on
+any defect found. The orchestrator does not edit code while a stage is running; it spawns a
+self-contained prompt per agent, follows the agent with `background_wait`/`background_output`, and
+reads the report itself instead of trusting a summary.
+
+Every stage writes `docs/reports/NN-<slug>.md` (Russian, numbered `I1…`, `F1…`, `T1…`, `C1…` items)
+and a temporary worklog `tmp-agents/worklog-NN.md` that is deleted before the stage finishes.
+
+## Build
+
+Paths of this machine are in `V2rayNG/msys.properties` (`msys.android.home`, `msys.ndk.home`,
+`msys.java.bin`) — the top-level Makefile reads them. `local.properties` is kept free of them:
+Android lint validates that file and rejects unescaped Windows drive letters. From an MSYS2 shell:
+
+```sh
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make check"     # toolchain report
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make tunnel"    # hev-socks5-tunnel (NDK, C)
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make core"      # libv2ray.aar (gomobile bind, slow)
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make deploy"    # copy artifacts into V2rayNG/app/libs
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make debug FLAVOR=fdroid"
+```
+
+The Go core needs module downloads: pass a proxy (this machine: `http://127.0.0.1:4007`-style SOCKS
+`HTTPS_PROXY=socks5h://127.0.0.1:4007`) when the network blocks `proxy.golang.org`.
+
+Gradle alone (after `make deploy` has put the AAR and `.so` files into `V2rayNG/app/libs`):
+
+```powershell
+$env:ANDROID_HOME = 'E:\Android\Sdk'
+cd E:\v2rayNG\V2rayNG
+.\gradlew.bat :app:assembleFdroidDebug --console=plain
+```
+
+Do not run two Gradle builds in the same checkout at once — they fight over `V2rayNG/app/build`.
+
+## Tests and lint
+
+```powershell
+cd E:\v2rayNG\V2rayNG
+.\gradlew.bat :app:testFdroidDebugUnitTest --console=plain
+.\gradlew.bat :app:lintFdroidDebug --console=plain
+```
+
+- Unit tests are JUnit 5 (`useJUnitPlatform()`); suites live in `V2rayNG/app/src/test/java/com/v2ray/ang/**`.
+- Test numbers come from the JUnit XML, not from console prose:
+  `V2rayNG\app\build\test-results\testFdroidDebugUnitTest\*.xml` — sum `tests`, `failures`, `errors`,
+  and count the files (one per suite).
+- Gradle reports `UP-TO-DATE`/`FROM-CACHE` and keeps the old numbers unless you pass
+  `--rerun-tasks --no-build-cache`.
+- Lint is configured in `V2rayNG/app/build.gradle.kts` (`abortOnError = false`, `ExtraTranslation`
+  and `MissingTranslation` disabled): a lint run reports, it does not fail the build. Fix what the
+  report lists, do not mask it with a baseline.
+
+## Device
+
+`adb` is at `E:\Android\Sdk\platform-tools\adb.exe` (not on PATH by default).
+
+```powershell
+& 'E:\Android\Sdk\platform-tools\adb.exe' devices
+& 'E:\Android\Sdk\platform-tools\adb.exe' logcat -d -s AndroidRuntime
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make install FLAVOR=fdroid"
+C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make log"
+```
+
+`make install` picks the APK by the device ABI and falls back to `universal`; MIUI/HyperOS needs
+the pushed-to-`Download` path it prints. `make log` clears logcat and streams the SmartPool tags.
+
+## Rules for agents
+
+- Edit files only with the file-editing tools (`edit`, `apply_patch`, `write`). Never rewrite a
+  source file through a PowerShell pipeline (`Get-Content | Set-Content` once glued a Kotlin file
+  into one line and cost an hour of recovery).
+- Never commit or print secrets: `githubToken`, Gist tokens, subscription URLs, `keys.bin`,
+  `*.jks`, `signing.properties`. Redact them in reports (`<redacted:len=N>`).
+- PowerShell: do not add `2>&1` to commands (it wraps every error line in an `ErrorRecord` and
+  mangles the message); read text with `-Encoding UTF8`; `Get-ChildItem | Select-Object Name`
+  sometimes prints nothing — use `ForEach-Object { "$_" }`; `.ps1` files must be UTF-8 **with BOM**.
+- A report is not proof. Numbers in a report must be reproducible from the XML, a command output
+  quote, or a device log line.
+- Unknown or unfinished work goes into the report as `НЕ ПРОВЕРЕНО` with the reason — never as done.
+
+## Documentation map
+
+| Path | What it is |
+|---|---|
+| `docs/WORKFLOW.md` | pipeline, orchestrator loop, report/worklog contract, environment traps |
+| `docs/HANDOFF.md` | state of the branch at hand-over, what is done and what is next |
+| `docs/reports/NN-*.md` | per-stage reports, numbered in order, never edited afterwards |
+| `V2rayNG/app/src/main/java/com/v2ray/ang/{ui,service}/AGENTS.md` | scoped code rules |

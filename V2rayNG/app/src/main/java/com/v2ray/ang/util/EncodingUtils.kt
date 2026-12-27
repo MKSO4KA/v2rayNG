@@ -10,6 +10,8 @@ import java.net.URLEncoder
 import java.util.UUID
 
 object EncodingUtils {
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     fun getClipboard(context: Context): String {
         return try {
             val cmb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -30,20 +32,23 @@ object EncodingUtils {
     }
 
     fun decode(text: String?): String {
-        return tryDecodeBase64(text) ?: text?.trimEnd('=')?.let { tryDecodeBase64(it) }.orEmpty()
+        if (text.isNullOrEmpty()) return ""
+        val cleanText = text.replace(WHITESPACE_REGEX, "")
+        return tryDecodeBase64(cleanText) ?: cleanText.trimEnd('=').let { tryDecodeBase64(it) }.orEmpty()
     }
 
-    private fun tryDecodeBase64(text: String?): String? {
+    fun tryDecodeBase64(text: String?): String? {
         if (text.isNullOrEmpty()) return null
-        val clean = text.trim().replace("\r", "").replace("\n", "")
+        val padCount = (4 - text.length % 4) % 4
+        val padded = text + "=".repeat(padCount)
         return runCatching {
-            java.util.Base64.getDecoder().decode(clean).toString(Charsets.UTF_8)
+            java.util.Base64.getDecoder().decode(padded).toString(Charsets.UTF_8)
         }.recoverCatching {
-            java.util.Base64.getUrlDecoder().decode(clean).toString(Charsets.UTF_8)
+            java.util.Base64.getUrlDecoder().decode(padded).toString(Charsets.UTF_8)
         }.recoverCatching {
-            Base64.decode(clean, Base64.NO_WRAP).toString(Charsets.UTF_8)
+            Base64.decode(padded, Base64.NO_WRAP).toString(Charsets.UTF_8)
         }.recoverCatching {
-            Base64.decode(clean, Base64.NO_WRAP.or(Base64.URL_SAFE)).toString(Charsets.UTF_8)
+            Base64.decode(padded, Base64.NO_WRAP.or(Base64.URL_SAFE)).toString(Charsets.UTF_8)
         }.getOrNull()
     }
 

@@ -14,6 +14,8 @@ import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.SubscriptionUpdateMessage
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.service.QuickTileAutoUpdatePolicy
+import com.v2ray.ang.smartpool.gist.GistAutoRuleProvider
 import com.v2ray.ang.util.LogUtil
 import java.util.concurrent.TimeUnit
 
@@ -51,9 +53,63 @@ object SubscriptionUpdater {
                     existingWorkPolicy = existingWorkPolicy
                 )
             }
+        syncQsTile(context, existingWorkPolicy)
         LogUtil.i(
             AppConfig.TAG,
             "SubscriptionUpdater: sync complete forceReschedule=$forceReschedule"
+        )
+    }
+
+    /**
+     * Sync the Quick Tile auto-update task, the one that refreshes the Gist rules and the
+     * blocklist of the tile. It runs under [AppConfig.QS_TILE_RESERVED_ID] instead of a
+     * subscription id, so it does not go through [scheduleOne].
+     *
+     * Call from: [sync], and from the Quick Tile settings screen after saving the interval.
+     */
+    fun syncQsTile(
+        context: Context = AngApplication.application,
+        existingWorkPolicy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.REPLACE
+    ) {
+        val plan = QuickTileAutoUpdatePolicy.plan(
+            autoUpdate = MmkvManager.decodeSettingsBool(AppConfig.PREF_QS_TILE_AUTO_UPDATE, false),
+            intervalMinutes = MmkvManager.decodeSettingsLong(
+                AppConfig.PREF_QS_TILE_AUTO_UPDATE_INTERVAL,
+                QuickTileAutoUpdatePolicy.DEFAULT_INTERVAL_MINUTES
+            ),
+            lastUpdateMillis = MmkvManager.decodeSettingsLong(AppConfig.PREF_QS_TILE_LAST_UPDATE, 0L),
+            nowMillis = System.currentTimeMillis(),
+            forceReplace = existingWorkPolicy == ExistingPeriodicWorkPolicy.REPLACE
+        )
+
+        if (!plan.shouldRun) {
+            cancelOne(context, AppConfig.QS_TILE_RESERVED_ID)
+            LogUtil.d(AppConfig.TAG, "SubscriptionUpdater: cancelled Quick Tile auto-update task")
+            return
+        }
+
+        val request = PeriodicWorkRequestBuilder<UpdateTask>(plan.intervalMinutes, TimeUnit.MINUTES)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setInputData(workDataOf(KEY_SUB_ID to AppConfig.QS_TILE_RESERVED_ID))
+            .setInitialDelay(plan.initialDelayMillis, TimeUnit.MILLISECONDS)
+            .addTag(AppConfig.SUBSCRIPTION_UPDATE_TASK_NAME)
+            .build()
+
+        RemoteWorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            taskName(AppConfig.QS_TILE_RESERVED_ID),
+            existingWorkPolicy,
+            request
+        )
+
+        LogUtil.i(
+            AppConfig.TAG,
+            "SubscriptionUpdater: scheduled Quick Tile auto-update " +
+                    "interval=${plan.intervalMinutes}min initialDelay=${plan.initialDelayMillis / 1000}s " +
+                    "policy=$existingWorkPolicy"
         )
     }
 
@@ -173,6 +229,14 @@ object SubscriptionUpdater {
 
             if (subId.isNullOrEmpty()) {
                 LogUtil.w(AppConfig.TAG, "SubscriptionUpdater: missing subId in worker input")
+                return Result.success()
+            }
+
+            if (subId == AppConfig.QS_TILE_RESERVED_ID) {
+                LogUtil.i(AppConfig.TAG, "SubscriptionUpdater: Quick Tile gist update starting")
+                GistAutoRuleProvider.syncQuickTileGists()
+                MmkvManager.encodeSettings(AppConfig.PREF_QS_TILE_LAST_UPDATE, System.currentTimeMillis())
+                LogUtil.i(AppConfig.TAG, "SubscriptionUpdater: Quick Tile gist update finished")
                 return Result.success()
             }
 

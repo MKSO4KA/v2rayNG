@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.subscription
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,14 +9,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,9 +34,13 @@ import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
+import com.v2ray.ang.smartpool.MimicryPresets
 import com.v2ray.ang.smartpool.MimicryProfile
 import com.v2ray.ang.smartpool.SmartRadarDialog
+import com.v2ray.ang.ui.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.compose.FormTextField
+import com.v2ray.ang.ui.compose.InputDialog
+import com.v2ray.ang.ui.compose.InputField
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.Utils
 
@@ -54,11 +64,31 @@ fun SubMimicrySection(
     onLocaleChange: (String) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
-    onProfileApplied: (MimicryProfile) -> Unit
+    onProfileApplied: (MimicryProfile) -> Unit,
+    presets: List<MimicryProfile> = emptyList(),
+    onSavePreset: (MimicryProfile) -> Boolean = { false },
+    onDeletePreset: (String) -> Boolean = { false }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     var showRadarDialog by remember { mutableStateOf(false) }
+    var showPresetSelector by rememberSaveable { mutableStateOf(false) }
+    var showSavePresetDialog by rememberSaveable { mutableStateOf(false) }
+    var newPresetName by rememberSaveable { mutableStateOf("") }
+    var pendingDeleteName by rememberSaveable { mutableStateOf("") }
+    var selectedPresetName by rememberSaveable { mutableStateOf("") }
+
+    fun currentProfile(): MimicryProfile = MimicryProfile(
+        userAgent = userAgent.ifBlank { "v2rayNG/1.8.5" },
+        model = model,
+        hwid = hwid,
+        os = os,
+        osVer = osVer,
+        appVer = appVer,
+        encoding = encoding.ifBlank { "gzip" },
+        locale = locale,
+        lang = lang
+    )
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -108,17 +138,7 @@ fun SubMimicrySection(
                 // Copy Profile button
                 IconButton(
                     onClick = {
-                        val profile = MimicryProfile(
-                            userAgent = userAgent.ifBlank { "v2rayNG/1.8.5" },
-                            model = model,
-                            hwid = hwid,
-                            os = os,
-                            osVer = osVer,
-                            appVer = appVer,
-                            encoding = encoding.ifBlank { "gzip" },
-                            locale = locale,
-                            lang = lang
-                        )
+                        val profile = currentProfile()
                         val json = JsonUtil.toJsonPretty(profile) ?: JsonUtil.toJson(profile)
                         clipboardManager.setText(AnnotatedString(json))
                         context.toastSuccess(R.string.toast_mimicry_copied)
@@ -162,7 +182,46 @@ fun SubMimicrySection(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+                // Saved presets button
+                IconButton(
+                    onClick = {
+                        if (presets.isEmpty()) context.toast(R.string.mimicry_preset_empty) else showPresetSelector = true
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_select_all_24dp),
+                        contentDescription = stringResource(R.string.mimicry_action_presets),
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                // Save preset button
+                IconButton(
+                    onClick = {
+                        newPresetName = selectedPresetName
+                        showSavePresetDialog = true
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_save_24dp),
+                        contentDescription = stringResource(R.string.mimicry_action_save_preset),
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
+        }
+
+        if (selectedPresetName.isNotBlank()) {
+            Text(
+                text = selectedPresetName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
+            )
         }
 
         FormTextField(stringResource(R.string.sub_setting_user_agent), userAgent, onUserAgentChange)
@@ -185,4 +244,110 @@ fun SubMimicrySection(
             }
         )
     }
+
+    val presetAppliedTemplate = stringResource(R.string.mimicry_preset_applied)
+    val presetSavedTemplate = stringResource(R.string.mimicry_preset_saved)
+
+    if (showPresetSelector) {
+        MimicryPresetSelectionDialog(
+            presets = presets,
+            onApply = { preset ->
+                onProfileApplied(preset)
+                selectedPresetName = MimicryPresets.label(preset)
+                showPresetSelector = false
+                context.toastSuccess(presetAppliedTemplate.format(MimicryPresets.label(preset)))
+            },
+            onRequestDelete = {
+                pendingDeleteName = it.name
+                showPresetSelector = false
+            },
+            onDismiss = { showPresetSelector = false }
+        )
+    }
+
+    if (showSavePresetDialog) {
+        InputDialog(
+            title = stringResource(R.string.mimicry_preset_save),
+            fields = listOf(InputField(label = stringResource(R.string.mimicry_preset_name), value = newPresetName)),
+            onFieldChange = { _, value -> newPresetName = value },
+            confirmText = stringResource(R.string.action_ok),
+            dismissText = stringResource(R.string.action_cancel),
+            onConfirm = {
+                val name = newPresetName.trim()
+                val saved = name.isNotEmpty() && onSavePreset(currentProfile().copy(name = name))
+                showSavePresetDialog = false
+                if (saved) {
+                    selectedPresetName = name
+                    context.toastSuccess(presetSavedTemplate.format(name))
+                }
+            },
+            onDismiss = {
+                showSavePresetDialog = false
+                newPresetName = ""
+            }
+        )
+    }
+
+    if (pendingDeleteName.isNotBlank()) {
+        val deletedName = pendingDeleteName
+        DeleteConfirmDialog(
+            message = stringResource(R.string.mimicry_preset_delete_confirm, deletedName),
+            onConfirm = {
+                pendingDeleteName = ""
+                if (onDeletePreset(deletedName)) {
+                    if (selectedPresetName == deletedName) selectedPresetName = ""
+                    context.toastSuccess(R.string.mimicry_preset_deleted)
+                }
+            },
+            onDismiss = { pendingDeleteName = "" }
+        )
+    }
+}
+
+@Composable
+private fun MimicryPresetSelectionDialog(
+    presets: List<MimicryProfile>,
+    onApply: (MimicryProfile) -> Unit,
+    onRequestDelete: (MimicryProfile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.mimicry_preset_select)) },
+        text = {
+            LazyColumn {
+                items(presets, key = { it.name }) { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onApply(preset) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = MimicryPresets.label(preset),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { onRequestDelete(preset) }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete_24dp),
+                                contentDescription = stringResource(
+                                    R.string.mimicry_preset_delete,
+                                    MimicryPresets.label(preset)
+                                ),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+        containerColor = MaterialTheme.colorScheme.surface
+    )
 }

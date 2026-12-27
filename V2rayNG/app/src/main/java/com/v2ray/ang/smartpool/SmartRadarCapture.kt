@@ -17,7 +17,8 @@ data class MimicryProfile(
     val appVer: String = "",
     val encoding: String = "gzip",
     val locale: String = "",
-    val lang: String = ""
+    val lang: String = "",
+    val name: String = ""
 ) {
     companion object {
         val HAPP_DEFAULT = MimicryProfile(

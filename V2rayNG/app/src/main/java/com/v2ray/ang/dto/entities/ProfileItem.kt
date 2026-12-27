@@ -76,6 +76,7 @@ data class ProfileItem(
     var smartPoolSubUpdateInterval: String? = null,
     var smartPoolPortLimit: Int? = null,
     var smartPoolTargetSubId: String? = null,
+    var smartPoolRuleId: String? = null,
 ) {
 
     companion object {
@@ -99,6 +100,7 @@ data class ProfileItem(
      * - addedTime
      * - remarks
      * - description
+     * - smartPoolRuleId (which auto rule a pool profile was created from)
      *
      * All other fields, including configType, are included in the comparison.
      *
@@ -110,6 +112,7 @@ data class ProfileItem(
             subscriptionId = "",
             addedTime = 0L,
             remarks = "",
-            description = null
+            description = null,
+            smartPoolRuleId = null
         )
 }

@@ -15,11 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -30,6 +32,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
 import com.v2ray.ang.extension.toastError
+import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
@@ -84,6 +87,9 @@ fun SettingsScreen(
     val scrollState = rememberScrollState()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
+    val quickTileAutoUpdateIntervalText by viewModel.quickTileAutoUpdateIntervalText.collectAsStateWithLifecycle()
+    val quickTileApplyResult by viewModel.quickTileApplyResult.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var coreSettingsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -93,6 +99,20 @@ fun SettingsScreen(
     val mode = MmkvManager.decodeSettingsString(AppConfig.PREF_MODE, VPN)
     val isVpn = mode == VPN
 
+    LaunchedEffect(quickTileApplyResult) {
+        when (quickTileApplyResult) {
+            QuickTileApplyResult.APPLIED -> {
+                context.toastSuccess(R.string.toast_success)
+                viewModel.consumeQuickTileApplyResult()
+            }
+            QuickTileApplyResult.INVALID_AUTO_UPDATE_INTERVAL -> {
+                context.toastError(R.string.toast_invalid_update_interval)
+                viewModel.consumeQuickTileApplyResult()
+            }
+            null -> Unit
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
@@ -100,7 +120,13 @@ fun SettingsScreen(
         }
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).verticalScrollbar(scrollState).verticalScroll(scrollState)) {
-            UiSettingsGroup(uiSettingsExpanded) { uiSettingsExpanded = it }
+            UiSettingsGroup(
+                expanded = uiSettingsExpanded,
+                onExpandedChange = { uiSettingsExpanded = it },
+                quickTileAutoUpdateIntervalText = quickTileAutoUpdateIntervalText,
+                onQuickTileAutoUpdateIntervalChange = { viewModel.onQuickTileAutoUpdateIntervalChanged(it) },
+                onApplyQuickTile = { viewModel.applyQuickTileSettings(it) }
+            )
             VpnSettingsGroup(vpnSettingsExpanded, { vpnSettingsExpanded = it }, isVpn)
             CoreSettingsGroup(coreSettingsExpanded) { coreSettingsExpanded = it }
             AdvancedSettingsGroup(advancedSettingsExpanded, { advancedSettingsExpanded = it }, systemVpnSettingsAvailable, onSystemVpnSettingsClicked)

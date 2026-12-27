@@ -3,6 +3,7 @@ package com.v2ray.ang
 import com.v2ray.ang.util.Utils
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -16,6 +17,42 @@ class UtilsTest {
     @Test
     fun test_parseInt() {
         assertEquals(Utils.parseInt("1234"), 1234)
+    }
+
+    @Test
+    fun test_base64_decode_strips_whitespace_and_newlines() {
+        val encoded = Utils.encode("hello world")
+        val dirty = encoded.chunked(4).joinToString("\n  ")
+
+        assertEquals("hello world", Utils.decode(dirty))
+        assertEquals("hello world", Utils.decode("aGVs bG8g\td29ybGQ="))
+    }
+
+    @Test
+    fun test_base64_decode_without_padding() {
+        assertEquals("hello", Utils.decode("aGVsbG8"))
+        assertEquals("hello world", Utils.decode("aGVsbG8gd29ybGQ"))
+        assertEquals("hello", Utils.tryDecodeBase64("aGVsbG8"))
+    }
+
+    @Test
+    fun test_base64_decode_url_safe() {
+        val text = "???>"
+        val urlSafe = java.util.Base64.getUrlEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+
+        assertTrue(urlSafe.contains('_') || urlSafe.contains('-'))
+        assertEquals(text, Utils.decode(urlSafe))
+        assertEquals(text, Utils.decode(urlSafe.trimEnd('=')))
+    }
+
+    @Test
+    fun test_base64_decode_invalid_input() {
+        assertEquals("", Utils.decode(null))
+        assertEquals("", Utils.decode(""))
+        assertEquals("", Utils.decode("!!!not-base64!!!"))
+        assertEquals("", Utils.decode("a"))
+        assertNull(Utils.tryDecodeBase64(""))
+        assertNull(Utils.tryDecodeBase64("!!!not-base64!!!"))
     }
 
     @Test

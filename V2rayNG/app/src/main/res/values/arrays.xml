@@ -202,15 +202,19 @@
     </string-array>
 
     <string-array name="qs_tile_mode_entries">
-        <item>Last Selected Profile</item>
-        <item>Smart Pool (Auto Group)</item>
-        <item>Best Ping Server</item>
+        <item>@string/qs_tile_mode_default</item>
+        <item>@string/qs_tile_mode_smart_pool</item>
+        <item>@string/qs_tile_mode_best_ping</item>
+        <item>@string/qs_tile_mode_regex</item>
+        <item>@string/qs_tile_mode_gist</item>
     </string-array>
 
     <string-array name="qs_tile_mode_values" translatable="false">
         <item>0</item>
         <item>1</item>
         <item>2</item>
+        <item>3</item>
+        <item>4</item>
     </string-array>
 
 

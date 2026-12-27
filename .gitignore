@@ -20,9 +20,13 @@ V2rayNG/app/release/output.json
 V2rayNG/app/build
 V2rayNG/build
 V2rayNG/local.properties
+V2rayNG/msys.properties
 
 # Ignore prebuilt native libraries (built from submodules by compile-hevtun.sh / AndroidLibXrayLite)
 V2rayNG/app/libs
+
+# Ignore the subscription dump used for parser checks — never commit (contains a live subscription token)
+docs/sub.md
 
 # Ignore APK and AAR files
 *.apk

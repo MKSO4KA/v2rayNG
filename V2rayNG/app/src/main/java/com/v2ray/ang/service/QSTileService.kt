@@ -81,36 +81,45 @@ class QSTileService : TileService() {
     }
 
     private fun resolveTargetAndStart() {
-        val mode = MmkvManager.decodeSettingsString(AppConfig.PREF_QS_TILE_MODE, "0")
-        when (mode) {
-            "1" -> {
-                val targetGuid = MmkvManager.decodeSettingsString(AppConfig.PREF_QS_TILE_TARGET_GUID)
-                val chosenGuid = if (!targetGuid.isNullOrBlank() && MmkvManager.decodeServerConfig(targetGuid) != null) {
-                    targetGuid
-                } else {
-                    findSmartPoolGuid()
-                }
-                if (chosenGuid != null) {
-                    MmkvManager.setSelectServer(chosenGuid)
-                }
-            }
-            "2" -> {
-                val bestGuid = findBestPingGuid()
-                if (bestGuid != null) {
-                    MmkvManager.setSelectServer(bestGuid)
-                }
-            }
+        val snapshot = readSnapshot()
+        val target = QuickTileResolver.resolveTarget(applyGlobalPool(snapshot))
+        if (target != null && target != snapshot.selectedGuid) {
+            MmkvManager.setSelectServer(target)
         }
         LauncherManager.startServiceFromToggle(this)
     }
 
-    private fun findSmartPoolGuid(): String? {
-        val smartPoolList = MmkvManager.decodeServerList(SmartPoolConstants.SMART_POOL_GROUP_ID)
-        if (smartPoolList.isNotEmpty()) return smartPoolList.first()
-        val allGuids = MmkvManager.decodeAllServerList()
-        return allGuids.firstOrNull {
-            MmkvManager.decodeServerConfig(it)?.configType == EConfigType.SMART_POOL
+    /** Refreshes the global regex/Gist pool (modes 3/4) before the target is resolved. */
+    private fun applyGlobalPool(snapshot: QuickTileResolver.Snapshot): QuickTileResolver.Snapshot {
+        val planned = QuickTileResolver.planGlobalPool(snapshot) ?: return snapshot
+        val guid = MmkvManager.encodeServerConfig(planned.first, planned.second)
+        return QuickTileResolver.withProfile(snapshot, guid to planned.second)
+    }
+
+    private fun readSnapshot(): QuickTileResolver.Snapshot {
+        val profiles = MmkvManager.decodeAllServerList().mapNotNull { guid ->
+            MmkvManager.decodeServerConfig(guid)?.let { guid to it }
         }
+        return QuickTileResolver.Snapshot(
+            mode = MmkvManager.decodeSettingsString(
+                AppConfig.PREF_QS_TILE_MODE,
+                QuickTileResolver.MODE_LAST_SELECTED
+            ).orEmpty(),
+            value = MmkvManager.decodeSettingsString(AppConfig.PREF_QS_TILE_VAL, "").orEmpty(),
+            targetGuid = MmkvManager.decodeSettingsString(AppConfig.PREF_QS_TILE_TARGET_GUID, "").orEmpty(),
+            selectedGuid = MmkvManager.getSelectServer(),
+            bestPingGuid = findBestPingGuid(),
+            interval = MmkvManager.decodeSettingsString(
+                AppConfig.PREF_QS_TILE_INTERVAL,
+                QuickTileResolver.DEFAULT_INTERVAL
+            ).orEmpty(),
+            toleranceText = MmkvManager.decodeSettingsString(
+                AppConfig.PREF_QS_TILE_TOLERANCE,
+                QuickTileResolver.DEFAULT_TOLERANCE.toString()
+            ).orEmpty(),
+            smartPoolGuids = MmkvManager.decodeServerList(SmartPoolConstants.SMART_POOL_GROUP_ID),
+            profiles = profiles
+        )
     }
 
     private fun findBestPingGuid(): String? {

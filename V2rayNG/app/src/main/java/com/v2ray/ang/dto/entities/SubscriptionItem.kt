@@ -24,6 +24,11 @@ data class SubscriptionItem(
     var mimicryEncoding: String? = null,
     var mimicryLocale: String? = null,
     var mimicryLang: String? = null,
+    var autoGroupRules: MutableList<AutoGroupRule> = mutableListOf(),
+    var autoGroupGistUrl: String? = null,
+    var lastGistRulesJson: String? = null,
+    var blocklistGistUrl: String? = null,
+    var lastBlocklistJson: String? = null,
 ) {
     fun toMimicryProfile(): MimicryProfile {
         return MimicryProfile(

@@ -74,6 +74,13 @@ object GistSyncManager {
         var count = 0
         for (rule in rules) {
             val existingEntry = existingMap.entries.firstOrNull { it.value.remarks == rule.remarks }
+            if (existingEntry != null && !existingEntry.value.smartPoolRuleId.isNullOrBlank()) {
+                LogUtil.w(
+                    SmartPoolConstants.TAG,
+                    "[GistSync] Rule '${rule.remarks}' skipped: the pool profile belongs to a subscription auto rule"
+                )
+                continue
+            }
             val profile = existingEntry?.value ?: ProfileItem.create(EConfigType.SMART_POOL)
             profile.remarks = rule.remarks
             profile.subscriptionId = SmartPoolConstants.SMART_POOL_GROUP_ID

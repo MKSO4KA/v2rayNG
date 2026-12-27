@@ -110,8 +110,8 @@ object SmartPoolManager {
         }
         val allGuids = if (effectiveSubId.isNullOrBlank()) getAllServerGuids() else MmkvManager.decodeServerList(effectiveSubId)
         val raw = allGuids.mapNotNull { MmkvManager.decodeServerConfig(it) }
-            .filter { it.configType != EConfigType.SMART_POOL && it.configType != EConfigType.CUSTOM }
-        return SmartPoolNodeFilter.filterAndDeduplicate(raw, effectiveRegex)
+        // The guid list above already scopes the subscription, so the profile field is not re-checked here.
+        return AutoGroupMatcher.getFilteredRoutingProxies(raw, effectiveRegex)
     }
 
     fun onProxiesUpdated(subscriptionId: String = "") {

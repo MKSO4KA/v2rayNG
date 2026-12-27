@@ -15,10 +15,9 @@ import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.smartpool.AutoGroupMatcher
 import com.v2ray.ang.smartpool.SmartPoolManager
 import com.v2ray.ang.smartpool.SmartPoolConstants
-import com.v2ray.ang.smartpool.SmartPoolNodeFilter
-import com.v2ray.ang.smartpool.SmartRegexMatcher
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
@@ -49,7 +48,7 @@ class ServerSmartPoolActivity : BaseComponentActivity() {
             guids.mapNotNull { MmkvManager.decodeServerConfig(it) }.filter { it.configType != EConfigType.SMART_POOL && it.configType != EConfigType.CUSTOM }
         }
         val matchedNodes by remember(allNodes, uiState.filterRegex) {
-            derivedStateOf { SmartPoolNodeFilter.filterAndDeduplicate(allNodes, uiState.filterRegex) }
+            derivedStateOf { AutoGroupMatcher.getFilteredRoutingProxies(allNodes, uiState.filterRegex) }
         }
 
         ServerEditorScaffold(
@@ -80,7 +79,7 @@ class ServerSmartPoolActivity : BaseComponentActivity() {
                 FormDropdownField(label = stringResource(R.string.smartpool_source_group), value = currentSubName, options = subOptions, onValueChange = { chosen ->
                     uiState.targetSubId = allSubs.firstOrNull { it.subscription.remarks == chosen }?.guid.orEmpty()
                 })
-                FormTextField(label = stringResource(R.string.smartpool_filter_regex), value = uiState.filterRegex, onValueChange = { uiState.filterRegex = it; uiState.isRegexError = it.isNotBlank() && SmartRegexMatcher.compileSafe(it) == null }, isError = uiState.isRegexError, placeholder = "^(?!.*{flag:RU}).+$")
+                FormTextField(label = stringResource(R.string.smartpool_filter_regex), value = uiState.filterRegex, onValueChange = { uiState.filterRegex = it; uiState.isRegexError = it.isNotBlank() && AutoGroupMatcher.compileFilter(it) == null }, isError = uiState.isRegexError, placeholder = "^(?!.*{flag:RU}).+$")
                 FormTextField(label = stringResource(R.string.smartpool_port_limit), value = uiState.portLimit, onValueChange = { uiState.portLimit = it }, placeholder = "128, 256, 512, 1024")
                 FormTextField(label = stringResource(R.string.smartpool_interval), value = uiState.interval, onValueChange = { uiState.interval = it })
                 FormTextField(label = stringResource(R.string.smartpool_tolerance), value = uiState.tolerance, onValueChange = { uiState.tolerance = it })

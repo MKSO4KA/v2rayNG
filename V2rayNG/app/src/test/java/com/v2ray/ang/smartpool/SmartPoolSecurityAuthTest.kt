@@ -1,10 +1,12 @@
 package com.v2ray.ang.smartpool
 
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -32,9 +34,10 @@ class SmartPoolSecurityAuthTest {
         )
 
         val config = SmartPoolConfigBuilder.buildMultiInboundConfig(null, dummyNodes, maxPorts = 2)
-        assertEquals(2, config.inbounds.size)
+        val poolInbounds = config.inbounds.filter { it.tag.startsWith(SmartPoolConstants.TAG_IN_PREFIX) }
+        assertEquals(2, poolInbounds.size)
 
-        for (inbound in config.inbounds) {
+        for (inbound in poolInbounds) {
             assertEquals("password", inbound.settings?.auth, "Internal ports 30001+ must require password auth")
             assertNotNull(inbound.settings?.accounts)
             val account = inbound.settings?.accounts?.firstOrNull()
@@ -43,6 +46,11 @@ class SmartPoolSecurityAuthTest {
             assertEquals(pass, account?.pass)
             assertFalse(inbound.settings?.auth == "noauth", "Internal ports must never allow noauth")
         }
+
+        val directSocks = config.inbounds.firstOrNull { it.tag == AppConfig.TAG_SOCKS_DIRECT }
+        assertNotNull(directSocks, "Loopback direct socks inbound must be present in VPN mode")
+        assertEquals("noauth", directSocks?.settings?.auth)
+        assertNull(directSocks?.settings?.accounts)
     }
 
     @Test

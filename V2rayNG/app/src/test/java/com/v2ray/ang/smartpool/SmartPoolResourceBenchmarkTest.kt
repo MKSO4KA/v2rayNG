@@ -1,5 +1,6 @@
 package com.v2ray.ang.smartpool
 
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,7 +42,7 @@ class SmartPoolResourceBenchmarkTest {
 
             val configGenTimeNs = measureNanoTime {
                 val cfg = SmartPoolConfigBuilder.buildMultiInboundConfig(null, nodes, maxPorts = count)
-                assertTrue(cfg.inbounds.size <= count)
+                assertTrue(cfg.inbounds.size <= count + 1)
             }
             val configGenMs = configGenTimeNs / 1_000_000.0
 
@@ -84,11 +85,13 @@ class SmartPoolResourceBenchmarkTest {
         } / 1_000_000.0
 
         println("MultiInbound Config Gen Time ($count nodes): $configGenMs ms")
-        assertEquals(count, cfg.inbounds.size)
+        assertEquals(count + 1, cfg.inbounds.size)
         assertEquals(SmartPoolConstants.BASE_POOL_PORT, cfg.inbounds.first().port)
-        assertEquals(SmartPoolConstants.BASE_POOL_PORT + count - 1, cfg.inbounds.last().port)
-        assertTrue(cfg.outbounds.size >= count + 2)
-        assertEquals(count, cfg.routing.rules.count { it.inboundTag?.isNotEmpty() == true })
+        assertEquals(SmartPoolConstants.BASE_POOL_PORT + count - 1, cfg.inbounds[count - 1].port)
+        assertEquals(AppConfig.TAG_SOCKS_DIRECT, cfg.inbounds.last().tag)
+        assertEquals(AppConfig.PORT_SOCKS_DIRECT.toInt(), cfg.inbounds.last().port)
+        assertTrue(cfg.outbounds.size >= count + 3)
+        assertEquals(count + 1, cfg.routing.rules.count { it.inboundTag?.isNotEmpty() == true })
         assertTrue(configGenMs < 2000.0, "Config generation for $count nodes must stay under 2s")
     }
 
@@ -96,7 +99,9 @@ class SmartPoolResourceBenchmarkTest {
     fun benchmarkEmptyPoolProducesZeroInbounds() {
         val cfg = SmartPoolConfigBuilder.buildMultiInboundConfig(null, emptyList(), maxPorts = SmartPoolConstants.DEFAULT_PORT_LIMIT)
 
-        assertTrue(cfg.inbounds.isEmpty())
-        assertEquals(2, cfg.outbounds.size)
+        assertEquals(1, cfg.inbounds.size)
+        assertEquals(AppConfig.TAG_SOCKS_DIRECT, cfg.inbounds.single().tag)
+        assertEquals(AppConfig.PORT_SOCKS_DIRECT.toInt(), cfg.inbounds.single().port)
+        assertEquals(3, cfg.outbounds.size)
     }
 }

@@ -5,7 +5,9 @@ import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.smartpool.SmartPoolConstants
 import com.v2ray.ang.util.JsonUtil
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 
 object CoreConfigInboundBuilder {
@@ -23,7 +25,8 @@ object CoreConfigInboundBuilder {
         if (inbound1.settings == null) inbound1.settings = V2rayConfig.InboundBean.InSettingsBean()
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING) != true) inbound1.listen = AppConfig.LOOPBACK
         inbound1.port = socksPort
-        inbound1.settings?.udp = MmkvManager.decodeSettingsBool(AppConfig.PREF_SOCKS_ENABLE_UDP, AppConfig.DEFAULT_SOCKS_ENABLE_UDP)
+        val udpEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SOCKS_ENABLE_UDP, AppConfig.DEFAULT_SOCKS_ENABLE_UDP)
+        inbound1.settings?.udp = udpEnabled
         if (socksUsername != null && socksPassword != null) {
             inbound1.settings?.auth = "password"
             inbound1.settings?.accounts = listOf(V2rayConfig.InboundBean.InSettingsBean.SocksAccountBean(user = socksUsername, pass = socksPassword))
@@ -33,8 +36,10 @@ object CoreConfigInboundBuilder {
         }
         val fakedns = MmkvManager.decodeSettingsBool(AppConfig.PREF_FAKE_DNS_ENABLED) == true
         val sniffAllTlsAndHttp = MmkvManager.decodeSettingsBool(AppConfig.PREF_SNIFFING_ENABLED, true) != false
-        inbound1.sniffing?.enabled = fakedns || sniffAllTlsAndHttp
-        inbound1.sniffing?.routeOnly = MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false)
+        val sniffEnabled = fakedns || sniffAllTlsAndHttp
+        val routeOnlyEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false)
+        inbound1.sniffing?.enabled = sniffEnabled
+        inbound1.sniffing?.routeOnly = routeOnlyEnabled
         if (!sniffAllTlsAndHttp) inbound1.sniffing?.destOverride?.clear()
         if (fakedns) inbound1.sniffing?.destOverride?.add("fakedns")
 
@@ -54,6 +59,20 @@ object CoreConfigInboundBuilder {
             val inboundTun = v2rayConfig.inbounds.firstOrNull { e -> e.tag == "tun" }
             inboundTun?.settings?.mtu = SettingsManager.getVpnMtu()
             inboundTun?.sniffing = inbound1.sniffing
+        }
+        val httpPort = SettingsManager.getHttpPort()
+        if (CoreDirectSocks.shouldEnable(vpn, enableLocalProxy, socksPort, httpPort)) {
+            CoreDirectSocks.addInboundAndOutbound(
+                v2rayConfig,
+                udpEnabled = udpEnabled,
+                sniffEnabled = sniffEnabled,
+                routeOnly = routeOnlyEnabled
+            )
+        } else if (vpn) {
+            LogUtil.w(
+                SmartPoolConstants.TAG,
+                "SmartPool: direct socks 10807 skipped: localProxy=$enableLocalProxy, socksPort=$socksPort, httpPort=$httpPort"
+            )
         }
     }
 }

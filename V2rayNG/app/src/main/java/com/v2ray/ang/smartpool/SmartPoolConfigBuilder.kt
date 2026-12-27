@@ -3,6 +3,7 @@ package com.v2ray.ang.smartpool
 import android.content.Context
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.CoreConfigDomainResolver
+import com.v2ray.ang.core.CoreDirectSocks
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.dto.CoreConfigContext
 import com.v2ray.ang.dto.StreamSettingsBean
@@ -11,6 +12,8 @@ import com.v2ray.ang.dto.V2rayConfig.InboundBean
 import com.v2ray.ang.dto.V2rayConfig.OutboundBean
 import com.v2ray.ang.dto.V2rayConfig.RoutingBean.RulesBean
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.smartpool.gist.GistSyncManager
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
@@ -142,14 +145,38 @@ object SmartPoolConfigBuilder {
         v2rayConfig.outbounds.add(OutboundBean(protocol = "freedom", tag = "direct", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))
         v2rayConfig.outbounds.add(OutboundBean(protocol = "blackhole", tag = "block", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))
         v2rayConfig.routing.rules.add(RulesBean(outboundTag = AppConfig.TAG_DIRECT, ip = ArrayList(AppConfig.PRIVATE_IP_LIST)))
+        addDirectSocksExit(v2rayConfig)
         // Domain resolution deferred asynchronously to Xray core via queryStrategy UseIPv4
         if (validNodes.size > 128) {
             val elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000.0
             LogUtil.i(
                 SmartPoolConstants.TAG,
-                "SmartPool: built multi-inbound config: nodes=${validNodes.size}, inbounds=${v2rayConfig.inbounds.size}, outbounds=${v2rayConfig.outbounds.size}, rules=${v2rayConfig.routing.rules.size} in ${"%.1f".format(elapsedMs)} ms"
+                "SmartPool: built multi-inbound config: nodes=${validNodes.size}, inbounds=${v2rayConfig.inbounds.size}, outbounds=${v2rayConfig.outbounds.size}, rules=${v2rayConfig.routing.rules.size}, directSocks=${CoreDirectSocks.inboundTag} in ${"%.1f".format(elapsedMs)} ms"
             )
         }
         return v2rayConfig
+    }
+
+    /** Local loopback exit on 127.0.0.1:10807 → direct-original, same contract as the regular profile path. */
+    private fun addDirectSocksExit(v2rayConfig: V2rayConfig) {
+        val vpnMode = SettingsManager.isVpnMode()
+        val localProxyEnabled = (vpnMode && SettingsManager.isUsingHevTun()) ||
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_ENABLE_LOCAL_PROXY, true)
+        val socksPort = SettingsManager.getSocksPort()
+        val httpPort = SettingsManager.getHttpPort()
+        if (CoreDirectSocks.shouldEnable(vpnMode, localProxyEnabled, socksPort, httpPort)) {
+            CoreDirectSocks.addInboundAndOutbound(
+                v2rayConfig,
+                udpEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SOCKS_ENABLE_UDP, AppConfig.DEFAULT_SOCKS_ENABLE_UDP),
+                sniffEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SNIFFING_ENABLED, true) != false,
+                routeOnly = MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false)
+            )
+            CoreDirectSocks.prependRule(v2rayConfig)
+        } else if (vpnMode) {
+            LogUtil.w(
+                SmartPoolConstants.TAG,
+                "SmartPool: direct socks 10807 skipped: localProxy=$localProxyEnabled, socksPort=$socksPort, httpPort=$httpPort"
+            )
+        }
     }
 }

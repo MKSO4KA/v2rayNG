@@ -106,7 +106,7 @@ object CoreConfigManager {
         }
     }
 
-    private fun configureRouting(v2rayConfig: V2rayConfig) {
+    internal fun configureRouting(v2rayConfig: V2rayConfig) {
         v2rayConfig.routing.domainStrategy = "AsIs"
         val blacklistPatterns = com.v2ray.ang.smartpool.gist.GistSyncManager.getSavedBlacklistPatterns()
         if (blacklistPatterns.isNotEmpty()) {
@@ -125,6 +125,8 @@ object CoreConfigManager {
             }
         }
         v2rayConfig.routing.rules.add(V2rayConfig.RoutingBean.RulesBean(outboundTag = AppConfig.TAG_DIRECT, ip = AppConfig.PRIVATE_IP_LIST))
+        // Last, so the direct socks rule lands above the blacklist rule inserted at 0 above.
+        CoreDirectSocks.prependRule(v2rayConfig)
     }
 
 }

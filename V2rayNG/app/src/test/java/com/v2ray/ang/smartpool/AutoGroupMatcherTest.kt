@@ -50,12 +50,39 @@ class AutoGroupMatcherTest {
     fun testMatchProfileUsesTypeAndRemarksHaystack() {
         val vless = node("Moscow #1")
 
+        // Regression guard: rules written for the "[TYPE] remarks" haystack keep matching
         assertTrue(AutoGroupMatcher.matchProfile(vless, "^\\[VLESS\\] Moscow #1$"))
         assertFalse(AutoGroupMatcher.matchProfile(vless, "^\\[VMESS\\]"))
-        assertFalse(AutoGroupMatcher.matchProfile(vless, "^Moscow"))
 
-        assertTrue(AutoGroupMatcher.matchProfile(vless, "moscow", null))
-        assertFalse(AutoGroupMatcher.matchProfile(vless, "berlin", null))
+        // The same unanchored rule also matches through the haystack (regex is case-sensitive)
+        assertTrue(AutoGroupMatcher.matchProfile(vless, "Moscow"))
+        assertTrue(AutoGroupMatcher.matchProfile(vless, "(?i)moscow"))
+        assertFalse(AutoGroupMatcher.matchProfile(vless, "berlin"))
+    }
+
+    @Test
+    fun testAnchoredRuleMatchesRemarks() {
+        val ru = node("🇷🇺 Moscow #1", server = "node1.example.com")
+        val de = node("🇩🇪 Germany #1", server = "node2.example.com")
+        val plainDe = node("Germany #3", server = "node3.example.com")
+        val russia = node("Russia Fast", server = "node4.example.com")
+
+        // F4: an anchored pattern used to fail because the haystack starts with "[VLESS] "
+        assertTrue(AutoGroupMatcher.matchProfile(de, "^🇩🇪"))
+        assertFalse(AutoGroupMatcher.matchProfile(de, "^Germany"))
+        assertTrue(AutoGroupMatcher.matchProfile(plainDe, "^Germany"))
+        assertTrue(AutoGroupMatcher.matchProfile(russia, "^Russia"))
+        assertFalse(AutoGroupMatcher.matchProfile(de, "^🇷🇺"))
+        assertTrue(AutoGroupMatcher.matchProfile(ru, "^🇷🇺"))
+
+        // The haystack variant of the same anchored rule is still matched
+        assertTrue(AutoGroupMatcher.matchProfile(de, "^\\[VLESS\\] 🇩🇪 Germany #1$"))
+        assertFalse(AutoGroupMatcher.matchProfile(de, "^\\[VMESS\\]"))
+
+        assertEquals(
+            listOf(de),
+            AutoGroupMatcher.getFilteredRoutingProxies(listOf(ru, de, plainDe, russia), "^🇩🇪")
+        )
     }
 
     @Test
@@ -73,16 +100,72 @@ class AutoGroupMatcherTest {
     }
 
     @Test
-    fun testBrokenRegexFallsBackToLiteralSubstring() {
-        val broken = "[VLESS"
+    fun testBrokenRegexFallsBackToAllCandidates() {
+        val broken = "DE["
         assertNull(AutoGroupMatcher.compileFilter(broken))
+        assertNull(AutoGroupMatcher.compileFilter("[VLESS"))
 
         val vless = node("Moscow #1", server = "node1.example.com")
         val vmess = node("Moscow #2", server = "node2.example.com", type = EConfigType.VMESS)
 
+        // F4: an unusable pattern means "filter not set", never a silently empty pool
         assertTrue(AutoGroupMatcher.matchProfile(vless, broken))
-        assertFalse(AutoGroupMatcher.matchProfile(vmess, broken))
-        assertEquals(listOf(vless), AutoGroupMatcher.getFilteredRoutingProxies(listOf(vless, vmess), broken))
+        assertTrue(AutoGroupMatcher.matchProfile(vmess, broken))
+        assertTrue(AutoGroupMatcher.matchProfile(vless, "DE[", null))
+        assertEquals(
+            listOf(vless, vmess),
+            AutoGroupMatcher.getFilteredRoutingProxies(listOf(vless, vmess), broken)
+        )
+        assertEquals(
+            listOf(vless, vmess),
+            AutoGroupMatcher.getFilteredRoutingProxies(listOf(vless, vmess), "[VLESS")
+        )
+    }
+
+    private val ruRbAutoRule =
+        "^(?=.*{flag:RU})(?!.*(?i)(?:ост[а-я\\.]*|left|remain|expire|day|\\d+[dд])).+$"
+
+    private val overseasAutoRule =
+        "^(?!.*{flag:RU})(?!.*(?i)(?:ост[а-я\\.]*|left|remain|expire|day|\\d+[dд]|\\(ai\\)|\\bai\\b)).+$"
+
+    @Test
+    fun testOwnerRuRbAutoRule() {
+        val ruFlag = node("🇷🇺 Moscow #1", server = "node1.example.com")
+        val ruText = node("Russia Premium 1", server = "node2.example.com")
+        val ruLeft = node("🇷🇺 Russia 5d left", server = "node3.example.com")
+        val ruOst = node("🇷🇺 Москва осталось 3 дня", server = "node4.example.com")
+        val de = node("🇩🇪 Germany #1", server = "node5.example.com")
+
+        assertTrue(AutoGroupMatcher.matchProfile(ruFlag, ruRbAutoRule))
+        assertTrue(AutoGroupMatcher.matchProfile(ruText, ruRbAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(ruLeft, ruRbAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(ruOst, ruRbAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(de, ruRbAutoRule))
+
+        assertEquals(
+            listOf(ruFlag, ruText),
+            AutoGroupMatcher.getFilteredRoutingProxies(
+                listOf(ruFlag, ruText, ruLeft, ruOst, de),
+                ruRbAutoRule
+            )
+        )
+    }
+
+    @Test
+    fun testOwnerOverseasAutoRule() {
+        val de = node("🇩🇪 Germany #1", server = "node1.example.com")
+        val nl = node("Netherlands #2", server = "node2.example.com")
+        val aiNode = node("🇫🇮 Finland (ai)", server = "node3.example.com")
+        val ruFlag = node("🇷🇺 Moscow #1", server = "node4.example.com")
+        val ruText = node("Russia Fast TCP", server = "node5.example.com")
+        val ruBracket = node("[RU] Premium Server", server = "node6.example.com")
+
+        assertTrue(AutoGroupMatcher.matchProfile(de, overseasAutoRule))
+        assertTrue(AutoGroupMatcher.matchProfile(nl, overseasAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(aiNode, overseasAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(ruFlag, overseasAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(ruText, overseasAutoRule))
+        assertFalse(AutoGroupMatcher.matchProfile(ruBracket, overseasAutoRule))
     }
 
     @Test

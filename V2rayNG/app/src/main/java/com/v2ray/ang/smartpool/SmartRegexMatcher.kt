@@ -1,10 +1,15 @@
 package com.v2ray.ang.smartpool
 
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.util.LogUtil
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object SmartRegexMatcher {
     private val FLAG_MACRO_REGEX = Regex("\\{flag:([A-Za-z]{2})\\}", RegexOption.IGNORE_CASE)
+
+    /** Invalid patterns already reported, so the warning is logged once per distinct pattern. */
+    private val warnedInvalidPatterns = ConcurrentHashMap.newKeySet<String>()
 
     fun countryCodeToEmoji(code: String): String {
         if (code.length != 2) return ""
@@ -66,12 +71,27 @@ object SmartRegexMatcher {
         if (pattern.isNullOrBlank()) return null
         val normalized = normalizePattern(pattern)
         val expanded = expandFlagMacros(normalized)
-        return runCatching { Regex(expanded) }.getOrNull()
+        return runCatching { Regex(expanded) }
+            .onFailure { warnInvalidPattern(expanded, it) }
+            .getOrNull()
+    }
+
+    /**
+     * A pattern that fails to compile is not a filter: it is reported once per distinct pattern
+     * and then treated as "filter not set" by [matches], [filter] and the auto-group matcher,
+     * so a typo in a rule can never silently empty a pool.
+     */
+    private fun warnInvalidPattern(pattern: String, error: Throwable) {
+        if (!warnedInvalidPatterns.add(pattern)) return
+        LogUtil.w(
+            SmartPoolConstants.TAG,
+            "SmartRegexMatcher: invalid filter regex, filter treated as not set: '$pattern' (${error.message})"
+        )
     }
 
     fun matches(pattern: String?, text: String): Boolean {
         if (pattern.isNullOrBlank()) return true
-        val regex = compileSafe(pattern) ?: return false
+        val regex = compileSafe(pattern) ?: return true
         return regex.containsMatchIn(text)
     }
 

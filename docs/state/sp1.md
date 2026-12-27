@@ -18,8 +18,8 @@
 |---|---|---|
 | Разведка + план | `docs/reports/21-sp1-recon.md`, `docs/reports/22-sp1-recon.md` | **готово** (22 — эталон) |
 | Реализация фикса SP-1 (без F4) | `docs/reports/23-sp1-fix.md` | **готово** — 69 наборов / 366 тестов / 0 failed / 1 skipped; линт 0 errors / 296 warnings |
-| F4 / R4 (семантика фильтра) | `docs/reports/24-*.md` | **следующая** — решение принято, см. §4 |
-| Приёмка на устройстве | `docs/reports/25-*.md` | **ожидает** — обязательно с реальным устройством `ca8fcf7` |
+| F4 / R4 (семантика фильтра) | `docs/reports/24-sp1-fix-f4.md` | **готово** — 69 наборов / 370 тестов / 0 failed / 1 skipped; линт 0 errors / 296 warnings |
+| Приёмка на устройстве | `docs/reports/25-*.md` | **следующая** — обязательно с реальным устройством `ca8fcf7` |
 
 ## 2. Этап 1 — разведка (готово)
 
@@ -125,3 +125,48 @@
    в routing-правила ядра — проверить сгенерированный конфиг.
 7. Форма 1 должна исчезнуть на сборке с фиксом: пустой пул обязан дать внятный WARN (`I2`), а не
    молчаливый `dispatcher unreachable`.
+8. **Статус-сервер `127.0.0.1:29998` (наблюдение владельца: «все ноды видны, но пинг -1 у всех»).**
+   `adb forward tcp:29998 tcp:29998` → `GET /status`: смотреть `latencyMs` у нод, `leader`,
+   `standbys`, `stash`, `cold`. По коду `-1` у всех = ни одна проба не прошла
+   (`SmartPoolBalancer.kt:71` берёт `hist?.lastLatencyMs ?: -1L`), а проба идёт через локальный
+   socks-порт ноды на `https://www.gstatic.com/generate_204` (`SmartPoolProber.kt:228-255`). Это
+   ожидаемо до фикса F6 (пробы стартовали раньше ядра); после фикса ждём `latencyMs > 0`, лидера и
+   наполнение standby. Проверить также logcat на `FastStart` / `Active Ring calibrated` /
+   `SmartPoolStatusServer listening`, слушающие порты 30001+, старт ядра на 234 inbound'ах и
+   актуальность подмодуля `AndroidLibXrayLite` (сейчас `ea96a7f`, Xray-core v26.9.30, 2026-10-01).
+
+---
+
+## Этап 2 (отчёт 24) — F4
+
+Статус: **ЗАВЕРШЁН** (код + тесты + прогоны; коммит — оркестратор).
+
+- **Числа (из XML `app\build\test-results\testFdroidDebugUnitTest\*.xml`, полный
+  `--rerun-tasks --no-build-cache` последним):** `suites=69  tests=370  failures=0  errors=0
+  skipped=1` (было 366 → **+4**: `AutoGroupMatcherTest` 8→11, `SmartRegexMatcherTest` 6→7).
+  `:app:assembleFdroidDebug` — `BUILD SUCCESSFUL in 21s`;
+  `:app:lintFdroidDebug` — `BUILD SUCCESSFUL in 4m 49s`, отчёт `0 errors, 296 warnings`
+  (фон отчёта 23, issue на изменённые файлы — 0).
+- **Сделано (код):**
+  - `smartpool/SmartRegexMatcher.kt` — warn-once лог невалидного шаблона в `compileSafe`
+    (`LogUtil.w(SmartPoolConstants.TAG, …)` с самим шаблоном, множество уже отчитанных шаблонов);
+    `matches(pattern, text)` при невалидном шаблоне возвращает `true` («фильтр не задан»);
+    `filter()` это уже делал — теперь закреплено тестом.
+  - `smartpool/AutoGroupMatcher.kt` — `matchProfile(profile, processedRegex, regex)` матчит по
+    `profileHaystack(profile)` **ИЛИ** по `profile.remarks` (аддитивно); при `regex == null`
+    возвращает `true` для всех кандидатов; литеральный substring-fallback удалён.
+- **Сделано (тесты `T4`):** `AutoGroupMatcherTest` — добавлены `testAnchoredRuleMatchesRemarks`,
+  `testOwnerRuRbAutoRule`, `testOwnerOverseasAutoRule`, переписан
+  `testBrokenRegexFallsBackToAllCandidates` (бывший `…LiteralSubstring`), обновлён
+  `testMatchProfileUsesTypeAndRemarksHaystack`; `SmartRegexMatcherTest` — добавлен
+  `testInvalidPatternIsTreatedAsNoFilter`.
+- **Не менялись:** `expandFlagShorthands`, `expandFlagMacros`, `normalizePattern`; области отчёта 23
+  (`SmartPoolManager.normalizeTargetSubId`, `SmartPoolUiState`, `GistAutoRuleProvider.buildPoolProfile`,
+  `SmartPoolConfigBuilder`, `SmartPoolProber`) не тронуты.
+- **Отклонения:** см. §7 отчёта 24 (трактовка «не матчит узел с флагом РФ», снятые ассерты старого
+  литерального fallback, `LogUtil.w` в JVM-тестах печатает `W/SmartPool: …` в stdout).
+- **Дальше:** коммит ветки оркестратором, затем этап 3 на `ca8fcf7` — в первую очередь проверить,
+  что `overseas auto` даёт `cand > 0` при `smartPoolTargetSubId = ""` и regex правила из gist'а, и
+  что в logcat нет `W/SmartPool: SmartRegexMatcher: invalid filter regex …` (если есть — сохранён
+  битый шаблон, пул при этом не пустой).
+- **Блокеры:** нет.

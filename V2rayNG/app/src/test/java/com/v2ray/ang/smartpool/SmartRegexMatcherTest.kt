@@ -4,6 +4,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -98,6 +99,24 @@ class SmartRegexMatcherTest {
         val nlNode = createNode("🇳🇱 Нидерланды #1")
         assertFalse(SmartRegexMatcher.matches(deFilter, deNode.remarks))
         assertTrue(SmartRegexMatcher.matches(deFilter, nlNode.remarks))
+    }
+
+    @Test
+    fun testInvalidPatternIsTreatedAsNoFilter() {
+        val broken = "DE["
+        assertNull(SmartRegexMatcher.compileSafe(broken))
+
+        val de = createNode("🇩🇪 Germany #1")
+        val ru = createNode("🇷🇺 Moscow #1")
+
+        // F4: an unusable pattern never empties a pool — it means "filter not set"
+        assertTrue(SmartRegexMatcher.matches(broken, de.remarks))
+        assertTrue(SmartRegexMatcher.matches(broken, ru.remarks))
+        assertEquals(listOf(de, ru), SmartRegexMatcher.filter(broken, listOf(de, ru)))
+        assertEquals(listOf(de, ru), SmartRegexMatcher.filter(null, listOf(de, ru)))
+        assertEquals(listOf(de, ru), SmartRegexMatcher.filter("   ", listOf(de, ru)))
+        assertTrue(SmartRegexMatcher.matches(null, de.remarks))
+        assertTrue(SmartRegexMatcher.matches("   ", de.remarks))
     }
 
     @Test

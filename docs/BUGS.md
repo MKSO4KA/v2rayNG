@@ -21,14 +21,24 @@
 
 **Состав подписки (снято 2026-12-27, декодировано в `docs/sub-nodes.txt`, файл в `.gitignore`):**
 
-- 234 строки-ноды, 166 различных хостов (максимум 6 нод на один хост).
+- 234 строки-ноды на 179 различных хостах (максимум 14 нод на один хост, хостов с более чем одной
+  нодой — 26). После `SmartPoolNodeFilter.filterAndDeduplicate` остаётся ~205–216 кандидатов.
 - Схемы: `vless` — 186, `hysteria2` — 33, `ss` — 15.
 - Отдача эндпоинта: `Content-Encoding: gzip`, внутри base64 со списком нод; **без заголовков
   `User-Agent: v2raytun/android`, `X-HWID`, `X-Device-Model`, `X-Device-OS`, `X-Ver-OS`,
   `X-App-Version` эндпоинт отвечает `404 page not found`** — значения брать из mimicry-профиля
   `MimicryProfile.HAPP_DEFAULT` (`SmartRadarCapture.kt`) и заголовков `SmartSubFetcher.kt:387–393`.
-- 234 ноды > лимита в 256 портов только формально: при 256 портах очередь рекрутинга и прогрев
-  должны покрывать 234 кандидата — то есть симптом «все пулы пусты» не объясняется нехваткой портов.
+- Лимит портов (`DEFAULT_PORT_LIMIT = 256`) кандидатов покрывает с запасом (~205–216 < 256),
+  поэтому симптом «все пулы пусты» не объясняется нехваткой портов.
+
+**Разведка (отчёты `docs/reports/21-sp1-recon.md`, `22-sp1-recon.md`):** главная причина — «подписка-цель»
+профиля пула оказывается идентификатором самой группы пула `__smart_pool_group__`: он приходит из
+`ServerSmartPoolActivity.kt:36-37` (`subscriptionId = SMART_POOL_GROUP_ID`), подставляется в
+`SmartPoolUiState.fromProfileItem` (`SmartPoolUiState.kt:70`) и сохраняется в `smartPoolTargetSubId`
+(`:46`), а затем `SmartPoolManager.kt:163` / `CoreConfigCustomBuilder.kt:17` читают
+`MmkvManager.decodeServerList("__smart_pool_group__")` — там только `SMART_POOL`-профили, которые
+`AutoGroupMatcher.isValidForAutoGroup` (`AutoGroupMatcher.kt:44`) отсеивает ⇒ 0 кандидатов ⇒ пустые пулы.
+План исправления — `22-sp1-recon.md`, шаги `I1…I4`, `F1…F6`, `T1…T7`, `N1…N4`, `C1…C4`.
 
 **Гипотезы для проверки (не подтверждены):**
 

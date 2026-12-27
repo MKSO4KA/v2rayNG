@@ -110,6 +110,16 @@ C:\msys64\usr\bin\bash.exe -lc "cd /e/v2rayNG && make log"
 `make install` picks the APK by the device ABI and falls back to `universal`; MIUI/HyperOS needs
 the pushed-to-`Download` path it prints. `make log` clears logcat and streams the SmartPool tags.
 
+**Stage 3 acceptance MUST run on the device (owner's rule).** The acceptance agent is obliged to do
+real runs on `ca8fcf7` **inside the v2rayNG app** (debug `com.v2ray.ang.fdroid`, re-installed with
+`adb install -r` from the APK built at that stage — otherwise acceptance runs on an old build and
+proves nothing). Without such a run the acceptance does NOT count. Run everything: nodes (a real
+subscription), pool behaviour (hot / warm / standbys / stash / cold, recruiter, balancer, dispatcher
+10808, status 29998, ports 30001+). Test through the SmartPool group **`Overseas Auto`** (the owner
+sits on it). Explicitly rule out the "only one node, the leader, is reachable" outcome: prove other
+nodes and pools work too. A checklist item not checked on the device is `НЕ ПРОВЕРЕНО`, never
+`ПОДТВЕРЖДЕНО`.
+
 ## Rules for agents
 
 - Edit files only with the file-editing tools (`edit`, `apply_patch`, `write`). Never rewrite a
@@ -123,6 +133,10 @@ the pushed-to-`Download` path it prints. `make log` clears logcat and streams th
 - A report is not proof. Numbers in a report must be reproducible from the XML, a command output
   quote, or a device log line.
 - Unknown or unfinished work goes into the report as `НЕ ПРОВЕРЕНО` with the reason — never as done.
+- A stage-3 acceptance without a real device run in the v2rayNG app does not count: the report has
+  to show device evidence (logcat, `/status` on 29998, `curl` through 10808/10807, listening sockets,
+  screenshots), obtained in the app through the SmartPool group `Overseas Auto`, with more than just
+  the leader node proven to work.
 - Keep `tmp-agents/trace-NN.md` and your section of `docs/state/<task>.md` up to date while you work;
   both outlive the stage. Deleting the trace is a defect, not tidiness.
 

@@ -19,7 +19,7 @@
 | Разведка + план | `docs/reports/21-sp1-recon.md`, `docs/reports/22-sp1-recon.md` | **готово** (22 — эталон) |
 | Реализация фикса SP-1 (без F4) | `docs/reports/23-sp1-fix.md` | **готово** — 69 наборов / 366 тестов / 0 failed / 1 skipped; линт 0 errors / 296 warnings |
 | F4 / R4 (семантика фильтра) | `docs/reports/24-sp1-fix-f4.md` | **готово** — 69 наборов / 370 тестов / 0 failed / 1 skipped; линт 0 errors / 296 warnings |
-| Приёмка на устройстве | `docs/reports/25-*.md` | **следующая** — обязательно с реальным устройством `ca8fcf7` |
+| Приёмка на устройстве | `docs/reports/25-sp1-acceptance.md` | **готово** — вердикты: 21 ПОДТВЕРЖДЕНО, 0 НЕ ПОДТВЕРЖДЕНО, 1 НЕ ПРОВЕРЕНО (blacklist в конфиге ядра; см. §«Этап 3» внизу) |
 
 ## 2. Этап 1 — разведка (готово)
 
@@ -169,4 +169,71 @@
   что `overseas auto` даёт `cand > 0` при `smartPoolTargetSubId = ""` и regex правила из gist'а, и
   что в logcat нет `W/SmartPool: SmartRegexMatcher: invalid filter regex …` (если есть — сохранён
   битый шаблон, пул при этом не пустой).
+- **Блокеры:** нет.
+
+---
+
+## Этап 3 (отчёт 25) — приёмка
+
+Статус: **ЗАВЕРШЁН** (устройство `ca8fcf7`; код, тесты, Makefile, gradle не правились; коммит — за
+оркестратором). Отчёт — `docs/reports/25-sp1-acceptance.md`, trace — `tmp-agents/trace-25.md`.
+
+### Сводка вердиктов
+
+- **Статика (Часть A):** все пункты — **ПОДТВЕРЖДЕНО**. XML: `suites=69 tests=370 failures=0
+  errors=0 skipped=1` (пересчитано из `app\build\test-results\testFdroidDebugUnitTest\*.xml`);
+  линт `0 errors, 296 warnings` (`lint-results-fdroidDebug.txt:1204`). Код `I1` (`SmartPoolManager.kt:123`),
+  `I2` (`:204-209`), `I3` (`CoreConfigCustomBuilder.kt:21`, `SmartPoolManager.kt:125,136,210,214,226,277`,
+  `SmartPoolProber.kt:56,82,85,137,182,218`), `I4` (`SmartPoolConfigBuilder.kt:46-56,146-152`),
+  `F1` (`SmartPoolManager.kt:110-114,173`; `CoreConfigCustomBuilder.kt:17-20`), `F2`
+  (`SmartPoolUiState.kt:47,71`), `F3` (`GistAutoRuleProvider.kt:166`), `F4`
+  (`AutoGroupMatcher.kt:65-68`; `SmartRegexMatcher.kt:12,70-90,92-102`), `F5`
+  (`SmartPoolConfigBuilder.kt:100-107`), `F6` (`SmartPoolManager.kt:176,197,254`; `CoreServiceManager.kt:92,98,100`).
+  `T1…T7` — файлы/методы на месте, покрытие `+4` после отчёта 23 и `+4` после отчёта 24.
+  Греп чистоты по 8 изменённым `.kt` — `0 matches`.
+- **Устройство (Часть B):** 11 пунктов **ПОДТВЕРЖДЕНО**, 1 — **НЕ ПРОВЕРЕНО** (blacklist в
+  сгенерированном конфиге ядра), **НЕ ПОДТВЕРЖДЕНО — 0**.
+
+### Ключевые числа с устройства
+
+- Debug-сборка `com.v2ray.ang.fdroid` (2.3.10, fdroid, arm64-v8a) поставлена `install -r` — Success;
+  release `com.v2ray.ang` не тронут. Импорт: **234 ноды** в MMKV (лог «Распарсено 234 узлов»);
+  эндпоинт подписки из `docs/sub.md` отдаёт 404 (и с устройства, и с ПК, с mimicry-заголовками и без) —
+  ноды залиты из `docs/sub-nodes.txt` через локальный сервер + `adb reverse tcp:8099`.
+- Gist: `pref_gist_rules_url`/`pref_gist_blacklist_url` прописаны в SETTING; `[GistSync] SmartPool
+  profiles synced from Gist rules: 3` (`RU/RB Auto`, `RU/RB Bridge`, `Overseas Auto`),
+  `Blacklist patterns saved: 2` (`domain:rezvorck.github.io`, `domain:tigr1234566.github.io`).
+- Пул `Overseas Auto` (`portLimit=256`, `scope=''` → все группы): `raw=234 cand=150`
+  (`I1`), `starting session … pool size: 150` (`I3`), `built multi-inbound config … 368,7 ms`
+  (`I4`), `dispatcher listening on 127.0.0.1:10808`, `SmartPoolStatusServer listening on 127.0.0.1:29998`,
+  `⚡ [FastStart] Первый ответивший Лидер: 'Sweden | TCP-1' (376ms, порт 30001)`, `Active Ring
+  calibrated, 5 alive`, рекрутер `Тёплый пул 1/23…3/23`; `EMPTY pool` — нет; `invalid filter regex` — нет.
+- `GET /status` (29998): `pool.total=150`, `leader` `Finland | Hysteria2` `port=30051`
+  `latencyMs=187`, `standbys=8`, `stash=0→1`, `cold=141`; задержки `187…246 мс` — **не `-1` у всех**
+  (наблюдение владельца снято; холодные до sweep — `-1`, штатно).
+- Диспетчер `10808` → `HTTP 204` на `https://www.gstatic.com/generate_204` («dispatcher not
+  reachable» не воспроизводится). Порты: 150 LISTEN в 30001…30150 (`min=30001 max=30150`),
+  10808 и 29998 тоже LISTEN. Ядро: `com.v2ray.ang.fdroid:daemon` pid 24210, `Max open files 32768`,
+  открытых fd 540. `pref_dynamic_socks_port` в SETTING **отсутствует** → default `false`.
+- F4 на реальных правилах: в пуле `Overseas Auto` RU-подобных нод **0 из 150**.
+
+### Что не проверено
+
+1. `blacklist.json` в сгенерированном routing-конфиге ядра (паттерны сохранены, но конфиг не
+   дампится на диск/в лог; ядро после сохранения не перезапускалось).
+2. Битый фильтр на устройстве (покрыт JVM-тестами), Quick Tile/QS-плитка, лимиты 16/64.
+3. Импорт по реальному URL подписки — эндпоинт 404.
+
+### Наблюдение (не дефект SP-1)
+
+После `GistSync` при уже открытом приложении новые пулы не видны до перезапуска `MainActivity`
+(`selectedGuid`/список групп кэшируются в `MainViewModel`). Лечится `am force-stop` + повторный
+запуск; в приёмке так и сделано.
+
+### Дефекты
+
+Дефектов нет. Устройство и уборка: `adb forward --remove-all`, `adb reverse --remove-all`,
+локальный HTTP-сервер 8099 остановлен, `tmp-agents/subserve` удалён; debug-приложение оставлено
+установленным.
+
 - **Блокеры:** нет.

@@ -22,11 +22,17 @@ V2rayNG/build
 V2rayNG/local.properties
 V2rayNG/msys.properties
 
+# Scratch worklogs and one-off helper scripts of the agent pipeline
+tmp-agents/
+
 # Ignore prebuilt native libraries (built from submodules by compile-hevtun.sh / AndroidLibXrayLite)
 V2rayNG/app/libs
 
 # Ignore the subscription dump used for parser checks — never commit (contains a live subscription token)
 docs/sub.md
+# Raw subscription responses / decoded node lists — secrets, never commit
+docs/sub-nodes.b64
+docs/sub-nodes.txt
 
 # Ignore APK and AAR files
 *.apk

@@ -40,6 +40,17 @@ reads the report itself instead of trusting a summary.
 Every stage writes `docs/reports/NN-<slug>.md` (Russian, numbered `I1…`, `F1…`, `T1…`, `C1…` items)
 and a temporary worklog `tmp-agents/worklog-NN.md` that is deleted before the stage finishes.
 
+Two artifacts are kept alive **while** a stage runs, so any other agent can pick the work up without
+waiting for the final report (owner requirement):
+
+- **Trace** — `tmp-agents/trace-NN.md`, one line per step: `- 2026-12-27T14:33:05Z | edit | <file>`.
+  UTC timestamp, the kind of step, what exactly. Append after every step and at least once per
+  5 minutes while working. **Never delete it**: the orchestrator reads the tail to tell a live agent
+  from a stalled one and to see what changed in the last five minutes.
+- **Live plan/handoff** — `docs/state/<task>.md` (SP-1: `docs/state/sp1.md`). Read it first, then
+  keep your own section updated as you go (`## Этап N (отчёт NN)`: done / in progress / next /
+  blockers) — not only at the end.
+
 ## Build
 
 Paths of this machine are in `V2rayNG/msys.properties` (`msys.android.home`, `msys.ndk.home`,
@@ -112,6 +123,8 @@ the pushed-to-`Download` path it prints. `make log` clears logcat and streams th
 - A report is not proof. Numbers in a report must be reproducible from the XML, a command output
   quote, or a device log line.
 - Unknown or unfinished work goes into the report as `НЕ ПРОВЕРЕНО` with the reason — never as done.
+- Keep `tmp-agents/trace-NN.md` and your section of `docs/state/<task>.md` up to date while you work;
+  both outlive the stage. Deleting the trace is a defect, not tidiness.
 
 ## Documentation map
 
@@ -119,5 +132,7 @@ the pushed-to-`Download` path it prints. `make log` clears logcat and streams th
 |---|---|
 | `docs/WORKFLOW.md` | pipeline, orchestrator loop, report/worklog contract, environment traps |
 | `docs/HANDOFF.md` | state of the branch at hand-over, what is done and what is next |
+| `docs/state/<task>.md` | live plan/handoff of a task in flight — every agent updates its stage section |
+| `tmp-agents/trace-NN.md` | timestamped step trace of a running agent; read with `tail` for liveness |
 | `docs/reports/NN-*.md` | per-stage reports, numbered in order, never edited afterwards |
 | `V2rayNG/app/src/main/java/com/v2ray/ang/{ui,service}/AGENTS.md` | scoped code rules |

@@ -161,7 +161,9 @@ object GistAutoRuleProvider {
         profile.smartPoolPolicyType = policyTypeFor(rule.type)
         profile.smartPoolInterval = rule.interval?.takeIf { it.isNotBlank() } ?: AutoGroupRule.DEFAULT_INTERVAL
         profile.smartPoolTolerance = rule.tolerance ?: AutoGroupRule.DEFAULT_TOLERANCE
-        if (targetSubId.isNotBlank()) profile.smartPoolTargetSubId = targetSubId
+        // Always written: a blank value means "all groups" and must override an inherited scope,
+        // while a pool that is rebuilt without a scope keeps the one it already carries.
+        profile.smartPoolTargetSubId = targetSubId.ifBlank { base?.smartPoolTargetSubId.orEmpty() }
         profile.smartPoolRuleId = rule.id.trim().ifEmpty { base?.smartPoolRuleId }
         return profile
     }

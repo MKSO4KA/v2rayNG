@@ -14,10 +14,11 @@ object CoreConfigCustomBuilder {
     fun buildV2rayCustomConfig(configContext: CoreConfigContext, initConfigFn: (CoreConfigContext) -> com.v2ray.ang.dto.V2rayConfig): ConfigResult {
         val config = MmkvManager.decodeServerConfig(configContext.guid)
         if (config?.configType == com.v2ray.ang.enums.EConfigType.SMART_POOL) {
-            val targetSub = config.smartPoolTargetSubId ?: config.subscriptionId
+            val targetSub = com.v2ray.ang.smartpool.SmartPoolManager.normalizeTargetSubId(config.smartPoolTargetSubId)
+                ?: com.v2ray.ang.smartpool.SmartPoolManager.normalizeTargetSubId(config.subscriptionId)
             val limit = config.smartPoolPortLimit ?: com.v2ray.ang.smartpool.SmartPoolConstants.DEFAULT_PORT_LIMIT
-            val candidates = com.v2ray.ang.smartpool.SmartPoolManager.getValidPoolCandidates(config.smartPoolFilterRegex, targetSub)
-            LogUtil.i(AppConfig.TAG, "SmartPool: building multi-inbound config for '${config.remarks}', found ${candidates.size} nodes (limit: $limit)")
+            val candidates = com.v2ray.ang.smartpool.SmartPoolManager.getValidPoolCandidates(config.smartPoolFilterRegex, targetSub.orEmpty())
+            LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "SmartPool: building multi-inbound config for '${config.remarks}', found ${candidates.size} nodes (limit: $limit)")
             val v2rayConfig = com.v2ray.ang.smartpool.SmartPoolConfigBuilder.buildMultiInboundConfig(configContext.context, candidates, limit)
             val poolJson = JsonUtil.toJsonPretty(v2rayConfig).orEmpty()
             return ConfigResult(status = true, guid = configContext.guid, content = poolJson)

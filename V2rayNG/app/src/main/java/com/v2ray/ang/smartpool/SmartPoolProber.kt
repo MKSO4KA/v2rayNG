@@ -1,6 +1,5 @@
 package com.v2ray.ang.smartpool
 
-import com.v2ray.ang.AppConfig
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +53,7 @@ class SmartPoolProber(
     fun start() {
         if (running) return
         running = true
-        LogUtil.i(AppConfig.TAG, "SmartPool: prober started (interval: ${probeIntervalMs / 1000}s, tolerance: ${toleranceMs}ms)")
+        LogUtil.i(SmartPoolConstants.TAG, "SmartPool: prober started (interval: ${probeIntervalMs / 1000}s, tolerance: ${toleranceMs}ms)")
         scope.launch {
             probeDirectBaseline()
             fastArrivalRace()
@@ -135,7 +134,7 @@ class SmartPoolProber(
                     if (code in 200..399) {
                         val baseline = System.currentTimeMillis() - start
                         balancer.baselineLatencyMs = baseline
-                        LogUtil.i(AppConfig.TAG, "SmartPool: direct network baseline = ${baseline}ms (via $baselineTarget)")
+                        LogUtil.i(SmartPoolConstants.TAG, "SmartPool: direct network baseline = ${baseline}ms (via $baselineTarget)")
                         return
                     }
                 }
@@ -180,7 +179,7 @@ class SmartPoolProber(
         if (alive.isNotEmpty()) {
             balancer.rebalanceTopTier(alive.toList(), toleranceMs)
             val leader = balancer.getCurrentLeader()
-            LogUtil.i(AppConfig.TAG, "SmartPool: Active Ring calibrated, ${alive.size} alive. Leader: '${leader?.profile?.remarks}' (${leader?.latencyMs}ms)")
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: Active Ring calibrated, ${alive.size} alive. Leader: '${leader?.profile?.remarks}' (${leader?.latencyMs}ms)")
         }
     }
 

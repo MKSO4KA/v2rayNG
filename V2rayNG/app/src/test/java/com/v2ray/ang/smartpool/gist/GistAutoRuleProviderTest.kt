@@ -224,6 +224,27 @@ class GistAutoRuleProviderTest {
     }
 
     @Test
+    fun globalPoolProfileHasBlankTargetSubId() {
+        val built = GistAutoRuleProvider.buildPoolProfile(rule("Global QS Target", "RU | DE"), null, "")
+
+        assertEquals(EConfigType.SMART_POOL, built.configType)
+        assertEquals("", built.smartPoolTargetSubId)
+        assertEquals(SmartPoolConstants.SMART_POOL_GROUP_ID, built.subscriptionId)
+    }
+
+    @Test
+    fun globalPoolProfileKeepsExistingTarget() {
+        val existing = node("Global QS Target", type = EConfigType.SMART_POOL, subId = SmartPoolConstants.SMART_POOL_GROUP_ID).apply {
+            smartPoolTargetSubId = "sub-old"
+        }
+
+        val built = GistAutoRuleProvider.buildPoolProfile(rule("Global QS Target", "RU | DE"), existing, "")
+
+        assertEquals("sub-old", built.smartPoolTargetSubId)
+        assertEquals("RU | DE", built.smartPoolFilterRegex)
+    }
+
+    @Test
     fun testPlanPoolProfilesKeepsReusedPoolSettings() {
         val existing = node("RU Auto", type = EConfigType.SMART_POOL, subId = SmartPoolConstants.SMART_POOL_GROUP_ID).apply {
             smartPoolFilterRegex = "^old$"

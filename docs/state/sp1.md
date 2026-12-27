@@ -17,9 +17,9 @@
 | Этап | Отчёт | Статус |
 |---|---|---|
 | Разведка + план | `docs/reports/21-sp1-recon.md`, `docs/reports/22-sp1-recon.md` | **готово** (22 — эталон) |
-| Реализация фикса SP-1 (без F4) | `docs/reports/23-sp1-fix.md` | **в работе** — субагент этапа 2, задача `bg_1085`, модель `tokenrouter2/deepseek/deepseek-v4.1-flash-1214-free` |
-| F4 / R4 (семантика фильтра) | `docs/reports/24-*.md` | **ожидает** — решение принято, см. §4 |
-| Приёмка на устройстве | `docs/reports/25-*.md` (номер уточнит оркестратор) | **ожидает** — обязательно с реальным устройством `ca8fcf7` |
+| Реализация фикса SP-1 (без F4) | `docs/reports/23-sp1-fix.md` | **готово** — 69 наборов / 366 тестов / 0 failed / 1 skipped; линт 0 errors / 296 warnings |
+| F4 / R4 (семантика фильтра) | `docs/reports/24-*.md` | **следующая** — решение принято, см. §4 |
+| Приёмка на устройстве | `docs/reports/25-*.md` | **ожидает** — обязательно с реальным устройством `ca8fcf7` |
 
 ## 2. Этап 1 — разведка (готово)
 
@@ -31,20 +31,32 @@
 - Факты подписки (пересчитано, см. `docs/BUGS.md`): 234 ноды, 179 хостов, максимум 14 нод на хост;
   `vless` 186 / `hysteria2` 33 / `ss` 15; ~205–216 кандидатов после дедупа.
 
-## 3. Этап 2 — реализация SP-1 (в работе, `bg_1085`)
+## 3. Этап 2 — реализация SP-1 (готово, отчёт 23)
 
-Объём: `I1…I4`, `F1…F3`, `F5`, `F6`, тесты `T1…T7`. **F4 не входит** (см. §4).
-Коммит делает оркестратор, не агент.
+Объём: `I1…I4`, `F1…F3`, `F5`, `F6`, тесты `T1…T7`. **F4 не входит** (см. §4), коммит делал оркестратор.
 
-Обновлять здесь по мере работы:
+### Этап 2 (отчёт 23) — статус: ЗАВЕРШЁН
 
-### Этап 2 (отчёт 23) — статус
-
-- Объём: `I1…I4`, `F1…F3`, `F5`, `F6`, `T1…T7` (F4 сознательно не входит).
-- Что сделано: _(агент: записать)_
-- Что в процессе: _(агент: записать)_
-- Что дальше: _(агент: записать)_
-- Открытые вопросы / блокеры: _(агент: записать)_
+- **Числа (из XML `app\build\test-results\testFdroidDebugUnitTest\*.xml`, перепроверено оркестратором):**
+  `suites=69  tests=366  failures=0  errors=0  skipped=1` (было 66 / 354 → +3 набора, +12 тестов).
+  Сборка `:app:assembleFdroidDebug` — `BUILD SUCCESSFUL in 26s`.
+  Линт `:app:lintFdroidDebug` — `0 errors, 296 warnings` (фон базы P10).
+- **Что сделано:** `I1` лог `scope/regex/raw/cand` в `getValidPoolCandidates`; `I2` WARN «EMPTY pool»
+  до поднятия диспетчера; `I3` стартовые INFO переведены на тег `SmartPoolConstants.TAG`;
+  `I4` WARN при 0 inbound + тайминг сборки конфига при >128 нод; `F1` `normalizeTargetSubId`
+  (id группы и пустой id — не подписка-цель) в `SmartPoolManager` + `CoreConfigCustomBuilder`;
+  `F2` `SmartPoolUiState.fromProfileItem`/`toProfileItem`; `F3` `GistAutoRuleProvider.buildPoolProfile`
+  пишет `smartPoolTargetSubId` всегда; `F5` inbound только при не-null outbound;
+  `F6` `startSession(..., autoStart)` — пробы стартуют в `onCoreStarted()`.
+- **Тесты:** новые `SmartPoolCandidateScopeTest` (2), `SmartPoolUiStateTest` (4),
+  `SmartPoolManagerEmptyPoolTest` (1); дополнены `GistAutoRuleProviderTest` (+2),
+  `SmartPoolResourceBenchmarkTest` (+2, 234 ноды — 39.2 мс), `QuickTileResolverTest` (+1 и два старых
+  ожидания `null → ""`). `AutoGroupMatcher`/`AutoGroupMatcherTest` не менялись.
+- **Отклонения от плана:** `normalizeTargetSubId` применён к склеенным `targetSubId ?: activeProfile…`,
+  чтобы явный `""` («Все группы») не проваливался в цель старого профиля; `autoStart` добавлен,
+  чтобы тест не поднимал сетевой baseline-зонд; `F3` потребовал поправить 2 старых assert'а.
+- **Что дальше:** этап 2 по F4 (отчёт 24), затем этап 3 на `ca8fcf7`.
+- **Открытые вопросы:** живые проверки (N1–N4) — см. §6; до этапа 3 пул на устройстве не поднимался.
 
 ## 4. F4 / R4 — решение оркестратора (семантика фильтра)
 

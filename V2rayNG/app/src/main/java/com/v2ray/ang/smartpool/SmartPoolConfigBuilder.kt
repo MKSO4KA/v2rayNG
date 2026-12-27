@@ -13,6 +13,7 @@ import com.v2ray.ang.dto.V2rayConfig.RoutingBean.RulesBean
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.smartpool.gist.GistSyncManager
 import com.v2ray.ang.util.JsonUtil
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 
 object SmartPoolConfigBuilder {
@@ -42,9 +43,17 @@ object SmartPoolConfigBuilder {
         rawNodes: List<ProfileItem>,
         maxPorts: Int = SmartPoolConstants.DEFAULT_PORT_LIMIT
     ): V2rayConfig {
-        val nonQuarantined = SmartPoolNodeFilter.filterAndDeduplicate(rawNodes)
+        val startedAtNs = System.nanoTime()
+        val deduped = SmartPoolNodeFilter.filterAndDeduplicate(rawNodes)
+        val nonQuarantined = deduped
             .filterNot { com.v2ray.ang.smartpool.crash.SmartPoolQuarantineManager.isQuarantined(it) }
         val validNodes = nonQuarantined.take(maxPorts)
+        if (validNodes.isEmpty()) {
+            LogUtil.w(
+                SmartPoolConstants.TAG,
+                "SmartPool: 0 inbound (raw=${rawNodes.size}, dedup=${deduped.size}, quarantined=${deduped.size - nonQuarantined.size}, maxPorts=$maxPorts)"
+            )
+        }
         val asset = context?.let { runCatching { Utils.readTextFromAssets(it, "v2ray_config.json") }.getOrNull() }
         val jsonText = if (!asset.isNullOrBlank()) asset else DEFAULT_TEMPLATE
         val v2rayConfig = JsonUtil.fromJson(jsonText, V2rayConfig::class.java)
@@ -86,6 +95,17 @@ object SmartPoolConfigBuilder {
             val inTag = "${SmartPoolConstants.TAG_IN_PREFIX}$port"
             val outTag = "${SmartPoolConstants.TAG_OUT_PREFIX}$port"
 
+            // Convert first: a node whose outbound cannot be built must not leave an inbound behind
+            // without its own outbound and routing rule (its traffic would leak into a neighbour).
+            val outbound = CoreOutboundBuilder.convert(node)
+            if (outbound == null) {
+                LogUtil.w(
+                    SmartPoolConstants.TAG,
+                    "SmartPool: node '${node.remarks}' skipped for port $port: outbound conversion returned null (type=${node.configType.name})"
+                )
+                return@forEachIndexed
+            }
+
             val inBean = if (templateInboundJson != null) {
                 JsonUtil.fromJson(templateInboundJson, InboundBean::class.java)
             } else null
@@ -114,18 +134,22 @@ object SmartPoolConfigBuilder {
                 v2rayConfig.inbounds.add(inBean)
             }
 
-            val outbound = CoreOutboundBuilder.convert(node)
-            if (outbound != null) {
-                outbound.tag = outTag
-                v2rayConfig.outbounds.add(outbound)
-                v2rayConfig.routing.rules.add(RulesBean(type = "field", inboundTag = arrayListOf(inTag), outboundTag = outTag))
-            }
+            outbound.tag = outTag
+            v2rayConfig.outbounds.add(outbound)
+            v2rayConfig.routing.rules.add(RulesBean(type = "field", inboundTag = arrayListOf(inTag), outboundTag = outTag))
         }
 
         v2rayConfig.outbounds.add(OutboundBean(protocol = "freedom", tag = "direct", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))
         v2rayConfig.outbounds.add(OutboundBean(protocol = "blackhole", tag = "block", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))
         v2rayConfig.routing.rules.add(RulesBean(outboundTag = AppConfig.TAG_DIRECT, ip = ArrayList(AppConfig.PRIVATE_IP_LIST)))
         // Domain resolution deferred asynchronously to Xray core via queryStrategy UseIPv4
+        if (validNodes.size > 128) {
+            val elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000.0
+            LogUtil.i(
+                SmartPoolConstants.TAG,
+                "SmartPool: built multi-inbound config: nodes=${validNodes.size}, inbounds=${v2rayConfig.inbounds.size}, outbounds=${v2rayConfig.outbounds.size}, rules=${v2rayConfig.routing.rules.size} in ${"%.1f".format(elapsedMs)} ms"
+            )
+        }
         return v2rayConfig
     }
 }

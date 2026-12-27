@@ -2,6 +2,7 @@ package com.v2ray.ang.smartpool
 
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.system.measureNanoTime
@@ -68,5 +69,34 @@ class SmartPoolResourceBenchmarkTest {
 
         assertTrue(balancer.listAll().size <= limit)
         assertTrue(portsAfter.all { it in SmartPoolConstants.BASE_POOL_PORT until (SmartPoolConstants.BASE_POOL_PORT + limit) })
+    }
+
+    @Test
+    fun benchmarkMultiInboundAt234Nodes() {
+        val count = 234
+        val nodes = generateSyntheticNodes(count).mapIndexed { index, node ->
+            node.apply { password = "user-${index + 1}-uuid" }
+        }
+
+        lateinit var cfg: com.v2ray.ang.dto.V2rayConfig
+        val configGenMs = measureNanoTime {
+            cfg = SmartPoolConfigBuilder.buildMultiInboundConfig(null, nodes, maxPorts = SmartPoolConstants.DEFAULT_PORT_LIMIT)
+        } / 1_000_000.0
+
+        println("MultiInbound Config Gen Time ($count nodes): $configGenMs ms")
+        assertEquals(count, cfg.inbounds.size)
+        assertEquals(SmartPoolConstants.BASE_POOL_PORT, cfg.inbounds.first().port)
+        assertEquals(SmartPoolConstants.BASE_POOL_PORT + count - 1, cfg.inbounds.last().port)
+        assertTrue(cfg.outbounds.size >= count + 2)
+        assertEquals(count, cfg.routing.rules.count { it.inboundTag?.isNotEmpty() == true })
+        assertTrue(configGenMs < 2000.0, "Config generation for $count nodes must stay under 2s")
+    }
+
+    @Test
+    fun benchmarkEmptyPoolProducesZeroInbounds() {
+        val cfg = SmartPoolConfigBuilder.buildMultiInboundConfig(null, emptyList(), maxPorts = SmartPoolConstants.DEFAULT_PORT_LIMIT)
+
+        assertTrue(cfg.inbounds.isEmpty())
+        assertEquals(2, cfg.outbounds.size)
     }
 }

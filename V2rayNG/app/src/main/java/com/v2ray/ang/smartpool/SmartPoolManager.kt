@@ -1,7 +1,6 @@
 package com.v2ray.ang.smartpool
 
 import android.content.Context
-import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.SubscriptionItem
@@ -102,8 +101,17 @@ object SmartPoolManager {
         return result.distinct()
     }
 
+    /**
+     * A pool profile always lives in the SmartPool group, so [SmartPoolConstants.SMART_POOL_GROUP_ID]
+     * is never a real subscription id: treating it as a target scope makes `decodeServerList` read
+     * the pool group itself (only SMART_POOL profiles, all rejected by the matcher) and the pool
+     * comes out empty. Blank values mean "all groups" as well. Everything else is passed through.
+     */
+    fun normalizeTargetSubId(raw: String?): String? =
+        raw?.takeIf { it.isNotBlank() && it != SmartPoolConstants.SMART_POOL_GROUP_ID }
+
     fun getValidPoolCandidates(targetFilterRegex: String? = null, targetSubId: String? = null): List<ProfileItem> {
-        val effectiveSubId = targetSubId ?: activeProfile?.smartPoolTargetSubId
+        val effectiveSubId = normalizeTargetSubId(targetSubId ?: activeProfile?.smartPoolTargetSubId)
         val effectiveRegex = targetFilterRegex ?: activeProfile?.smartPoolFilterRegex ?: run {
             val sel = MmkvManager.getSelectServer()
             if (!sel.isNullOrBlank()) MmkvManager.decodeServerConfig(sel)?.smartPoolFilterRegex else null
@@ -111,7 +119,9 @@ object SmartPoolManager {
         val allGuids = if (effectiveSubId.isNullOrBlank()) getAllServerGuids() else MmkvManager.decodeServerList(effectiveSubId)
         val raw = allGuids.mapNotNull { MmkvManager.decodeServerConfig(it) }
         // The guid list above already scopes the subscription, so the profile field is not re-checked here.
-        return AutoGroupMatcher.getFilteredRoutingProxies(raw, effectiveRegex)
+        val candidates = AutoGroupMatcher.getFilteredRoutingProxies(raw, effectiveRegex)
+        LogUtil.i(SmartPoolConstants.TAG, "SmartPool: scope='${effectiveSubId.orEmpty()}' regex='${effectiveRegex.orEmpty()}' raw=${raw.size} cand=${candidates.size}")
+        return candidates
     }
 
     fun onProxiesUpdated(subscriptionId: String = "") {
@@ -123,7 +133,7 @@ object SmartPoolManager {
             recruiter?.triggerRecruitment(isCritical = true)
             prober?.calibrateOnce()
             bal.getCurrentLeader()?.let { leader ->
-                LogUtil.i(AppConfig.TAG, "SmartPool: proxies updated, leader is '${leader.profile.remarks}' (127.0.0.1:${leader.localPort})")
+                LogUtil.i(SmartPoolConstants.TAG, "SmartPool: proxies updated, leader is '${leader.profile.remarks}' (127.0.0.1:${leader.localPort})")
                 currentLeaderRemarks = leader.profile.remarks
                 try {
                     com.v2ray.ang.handler.NotificationManager.updateTitle("${SmartPoolConstants.SMART_POOL_REMARKS} → ${leader.profile.remarks}")
@@ -160,12 +170,13 @@ object SmartPoolManager {
 
     fun onCoreStarting(context: Context, profile: ProfileItem) {
         if (!isSmartPoolConfig(profile)) return
-        val targetSub = profile.smartPoolTargetSubId ?: profile.subscriptionId
-        val candidates = getValidPoolCandidates(profile.smartPoolFilterRegex, targetSub)
-        startSession(candidates, profile, enableDispatcher = true)
+        val targetSub = normalizeTargetSubId(profile.smartPoolTargetSubId) ?: normalizeTargetSubId(profile.subscriptionId)
+        val candidates = getValidPoolCandidates(profile.smartPoolFilterRegex, targetSub.orEmpty())
+        // Probe start is deferred to onCoreStarted(): the core does not listen on the 30001+ ports yet.
+        startSession(candidates, profile, enableDispatcher = true, autoStart = false)
 
         val subUpdateStr = profile.smartPoolSubUpdateInterval
-        autoUpdater = SmartPoolSubAutoUpdater(targetSub, subUpdateStr)
+        autoUpdater = SmartPoolSubAutoUpdater(targetSub.orEmpty(), subUpdateStr)
     }
 
     fun onCoreStarted() {
@@ -182,18 +193,25 @@ object SmartPoolManager {
         candidates: List<ProfileItem>,
         profile: ProfileItem,
         probeFunc: ((localPort: Int, timeoutMs: Long) -> Long)? = null,
-        enableDispatcher: Boolean = true
+        enableDispatcher: Boolean = true,
+        autoStart: Boolean = true
     ): SmartPoolBalancer {
         // Ensure a clean state before starting a new session
         stop()
         activeProfile = profile
         val portLimit = profile.smartPoolPortLimit ?: SmartPoolConstants.DEFAULT_PORT_LIMIT
         val limitedCandidates = candidates.take(portLimit)
-        LogUtil.i(AppConfig.TAG, "SmartPool: starting session for '${profile.remarks}', pool size: ${limitedCandidates.size}, portLimit: $portLimit")
+        if (limitedCandidates.isEmpty()) {
+            LogUtil.w(
+                SmartPoolConstants.TAG,
+                "SmartPool: EMPTY pool for '${profile.remarks}' (candidates=${candidates.size}, targetSubId='${profile.smartPoolTargetSubId.orEmpty()}', subscriptionId='${profile.subscriptionId}', filterRegex='${profile.smartPoolFilterRegex.orEmpty()}', portLimit=$portLimit)"
+            )
+        }
+        LogUtil.i(SmartPoolConstants.TAG, "SmartPool: starting session for '${profile.remarks}', pool size: ${limitedCandidates.size}, portLimit: $portLimit")
 
         val bal = SmartPoolBalancer(limitedCandidates, portLimit)
         bal.onLeaderChanged = { leader ->
-            LogUtil.i(AppConfig.TAG, "SmartPool: active leader → '${leader.profile.remarks}' (127.0.0.1:${leader.localPort})")
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: active leader → '${leader.profile.remarks}' (127.0.0.1:${leader.localPort})")
             currentLeaderRemarks = leader.profile.remarks
             try {
                 com.v2ray.ang.handler.NotificationManager.updateTitle("${SmartPoolConstants.SMART_POOL_REMARKS} → ${leader.profile.remarks}")
@@ -205,7 +223,7 @@ object SmartPoolManager {
             val disp = SmartPoolDispatcher(bal)
             dispatcher = disp
             disp.start()
-            LogUtil.i(AppConfig.TAG, "SmartPool: dispatcher listening on 127.0.0.1:${SmartPoolConstants.DISPATCHER_PORT}")
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: dispatcher listening on 127.0.0.1:${SmartPoolConstants.DISPATCHER_PORT}")
         }
 
         bal.getCurrentLeader()?.let { leader ->
@@ -233,9 +251,11 @@ object SmartPoolManager {
         val sServer = SmartPoolStatusServer(bal, rec)
         statusServer = sServer
 
-        statusServer?.start()
-        recruiter?.start()
-        prober?.start()
+        if (autoStart) {
+            statusServer?.start()
+            recruiter?.start()
+            prober?.start()
+        }
 
         return bal
     }
@@ -254,7 +274,7 @@ object SmartPoolManager {
         balancer = null
         statusServer?.stop()
         statusServer = null
-        LogUtil.i(AppConfig.TAG, "SmartPool: manager stopped")
+        LogUtil.i(SmartPoolConstants.TAG, "SmartPool: manager stopped")
     }
 
     fun startRadar(onCaptured: (MimicryProfile) -> Unit) {

@@ -190,7 +190,7 @@ class QuickTileResolverTest {
         assertEquals(GistAutoRuleProvider.POLICY_LOWEST_LATENCY, profile.smartPoolPolicyType)
         assertEquals(QuickTileResolver.DEFAULT_INTERVAL, profile.smartPoolInterval)
         assertEquals(QuickTileResolver.DEFAULT_TOLERANCE, profile.smartPoolTolerance)
-        assertNull(profile.smartPoolTargetSubId)
+        assertEquals("", profile.smartPoolTargetSubId)
     }
 
     @Test
@@ -255,11 +255,22 @@ class QuickTileResolverTest {
         assertEquals("NL", profile.smartPoolFilterRegex)
         assertEquals("5m", profile.smartPoolInterval)
         assertEquals(25.0, profile.smartPoolTolerance)
-        assertNull(profile.smartPoolTargetSubId)
+        assertEquals("", profile.smartPoolTargetSubId)
         assertEquals(64, profile.smartPoolPortLimit)
         assertEquals("http", profile.smartPoolValidationMethod)
         assertEquals("hand-made", profile.description)
         assertEquals(QuickTileResolver.GLOBAL_TARGET_REMARKS, profile.remarks)
+    }
+
+    @Test
+    fun planGlobalPoolWritesBlankTargetSubId() {
+        val planned = QuickTileResolver.planGlobalPool(
+            QuickTileResolver.Snapshot(mode = QuickTileResolver.MODE_REGEX, value = "RU | DE")
+        )
+
+        assertNotNull(planned)
+        assertEquals("", planned!!.second.smartPoolTargetSubId)
+        assertEquals(SmartPoolConstants.SMART_POOL_GROUP_ID, planned.second.subscriptionId)
     }
 
     @Test

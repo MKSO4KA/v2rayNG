@@ -7,6 +7,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.smartpool.SmartPoolConstants
+import com.v2ray.ang.smartpool.SmartPoolManager
 
 class SmartPoolUiState(
     remarks: String = SmartPoolConstants.SMART_POOL_REMARKS,
@@ -43,7 +44,7 @@ class SmartPoolUiState(
             server = AppConfig.LOOPBACK,
             serverPort = SmartPoolConstants.DISPATCHER_PORT.toString(),
             subscriptionId = subscriptionId.ifBlank { initialConfig.subscriptionId },
-            smartPoolTargetSubId = targetSubId,
+            smartPoolTargetSubId = targetSubId.takeUnless { it == SmartPoolConstants.SMART_POOL_GROUP_ID }.orEmpty(),
             smartPoolPolicyType = policyType,
             smartPoolFilterRegex = filterRegex,
             smartPoolInterval = interval,
@@ -67,7 +68,7 @@ class SmartPoolUiState(
             return SmartPoolUiState(
                 remarks = profile.remarks.ifBlank { SmartPoolConstants.SMART_POOL_REMARKS },
                 subscriptionId = assignedSubId,
-                targetSubId = profile.smartPoolTargetSubId ?: profile.subscriptionId,
+                targetSubId = SmartPoolManager.normalizeTargetSubId(profile.smartPoolTargetSubId) ?: "",
                 policyType = profile.smartPoolPolicyType ?: POLICY_LOWEST_LATENCY,
                 filterRegex = profile.smartPoolFilterRegex ?: "",
                 interval = profile.smartPoolInterval ?: "20s",

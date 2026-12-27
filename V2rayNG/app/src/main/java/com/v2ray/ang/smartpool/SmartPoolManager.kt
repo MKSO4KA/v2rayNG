@@ -164,7 +164,8 @@ object SmartPoolManager {
     fun generateMultiInboundJson(context: Context): String {
         val candidates = getValidPoolCandidates()
         val limit = activeProfile?.smartPoolPortLimit ?: SmartPoolConstants.DEFAULT_PORT_LIMIT
-        val v2rayConfig = SmartPoolConfigBuilder.buildMultiInboundConfig(context, candidates, limit)
+        val routingPackRules = SmartPoolRoutingPlan.rulesFor(activeProfile?.smartPoolRoutingPackIds)
+        val v2rayConfig = SmartPoolConfigBuilder.buildMultiInboundConfig(context, candidates, limit, routingPackRules)
         return JsonUtil.toJsonPretty(v2rayConfig).orEmpty()
     }
 
@@ -249,6 +250,7 @@ object SmartPoolManager {
         recruiter = rec
 
         val sServer = SmartPoolStatusServer(bal, rec)
+        sServer.routingSummary = SmartPoolRoutingPlan.statusSummary(profile.smartPoolRoutingPackIds)
         statusServer = sServer
 
         if (autoStart) {

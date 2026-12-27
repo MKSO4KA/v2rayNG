@@ -19,7 +19,8 @@ object CoreConfigCustomBuilder {
             val limit = config.smartPoolPortLimit ?: com.v2ray.ang.smartpool.SmartPoolConstants.DEFAULT_PORT_LIMIT
             val candidates = com.v2ray.ang.smartpool.SmartPoolManager.getValidPoolCandidates(config.smartPoolFilterRegex, targetSub.orEmpty())
             LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "SmartPool: building multi-inbound config for '${config.remarks}', found ${candidates.size} nodes (limit: $limit)")
-            val v2rayConfig = com.v2ray.ang.smartpool.SmartPoolConfigBuilder.buildMultiInboundConfig(configContext.context, candidates, limit)
+            val routingPackRules = com.v2ray.ang.smartpool.SmartPoolRoutingPlan.rulesFor(config.smartPoolRoutingPackIds)
+            val v2rayConfig = com.v2ray.ang.smartpool.SmartPoolConfigBuilder.buildMultiInboundConfig(configContext.context, candidates, limit, routingPackRules)
             val poolJson = JsonUtil.toJsonPretty(v2rayConfig).orEmpty()
             return ConfigResult(status = true, guid = configContext.guid, content = poolJson)
         }

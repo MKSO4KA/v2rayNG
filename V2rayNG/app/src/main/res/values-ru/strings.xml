@@ -444,6 +444,12 @@
     <string name="smartpool_val_normal_ping">Normal (Ping)</string>
     <string name="smartpool_val_okhttp">OkHttp (HTTP Ping)</string>
     <string name="smartpool_sub_update_interval">Интервал автообновления подписки [Опционально]</string>
+    <string name="smartpool_routing_packs">Наборы роутинга из балансеров</string>
+    <string name="smartpool_routing_packs_none">Ничего не выбрано</string>
+    <string name="smartpool_routing_packs_summary">Выбрано: %1$d/%2$d</string>
+    <string name="smartpool_routing_packs_empty_hint">Наборов роутинга нет: обновите JSON-подписку с балансерами</string>
+    <string name="smartpool_routing_packs_dialog_title">Выберите наборы роутинга</string>
+    <string name="smartpool_routing_packs_option">%1$s — %2$s, правил: %3$d</string>
     <string name="mimicry_action_presets">Сохранённые пресеты</string>
     <string name="mimicry_action_save_preset">Сохранить пресет</string>
     <string name="mimicry_preset_select">Выбрать пресет</string>

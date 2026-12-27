@@ -18,9 +18,12 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.smartpool.AutoGroupMatcher
 import com.v2ray.ang.smartpool.SmartPoolManager
 import com.v2ray.ang.smartpool.SmartPoolConstants
+import com.v2ray.ang.smartpool.SmartPoolRoutingPlan
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.FormDropdownField
+import com.v2ray.ang.ui.compose.FormMultiSelectField
 import com.v2ray.ang.ui.compose.FormTextField
+import com.v2ray.ang.ui.compose.MultiSelectOption
 
 class ServerSmartPoolActivity : BaseComponentActivity() {
     private val editGuid by lazy { intent.getStringExtra("guid").orEmpty() }
@@ -40,7 +43,25 @@ class ServerSmartPoolActivity : BaseComponentActivity() {
 
     @Composable
     override fun ScreenContent() {
-        val uiState = remember { SmartPoolUiState.fromProfileItem(initialConfig, currentSubscriptionId) }
+        val packOptions = remember { SmartPoolRoutingPlan.packOptions() }
+        val uiState = remember {
+            SmartPoolUiState.fromProfileItem(
+                initialConfig,
+                currentSubscriptionId,
+                packOptions.map { SmartPoolRoutingPackOption(it.id, it.label, it.sourceRemarks, it.ruleCount) }
+            )
+        }
+        val packRows = packOptions.map { option ->
+            MultiSelectOption(
+                id = option.id,
+                text = stringResource(
+                    R.string.smartpool_routing_packs_option,
+                    option.label,
+                    option.sourceRemarks.ifBlank { "—" },
+                    option.ruleCount
+                )
+            )
+        }
         val allSubs = remember { MmkvManager.decodeSubscriptions().filter { it.guid != SmartPoolConstants.SMART_POOL_GROUP_ID } }
         val subOptions = remember(allSubs) { listOf("Все группы") + allSubs.map { it.subscription.remarks } }
         val allNodes = remember(uiState.targetSubId) {
@@ -83,6 +104,19 @@ class ServerSmartPoolActivity : BaseComponentActivity() {
                 FormTextField(label = stringResource(R.string.smartpool_port_limit), value = uiState.portLimit, onValueChange = { uiState.portLimit = it }, placeholder = "128, 256, 512, 1024")
                 FormTextField(label = stringResource(R.string.smartpool_interval), value = uiState.interval, onValueChange = { uiState.interval = it })
                 FormTextField(label = stringResource(R.string.smartpool_tolerance), value = uiState.tolerance, onValueChange = { uiState.tolerance = it })
+                val selectedPackLabels = packOptions.filter { it.id in uiState.routingPackIds }.map { it.label }
+                FormMultiSelectField(
+                    label = stringResource(R.string.smartpool_routing_packs),
+                    value = if (selectedPackLabels.isEmpty()) stringResource(R.string.smartpool_routing_packs_none)
+                    else selectedPackLabels.joinToString(", "),
+                    selectedIds = uiState.routingPackIds,
+                    options = packRows,
+                    onSelectionChange = { uiState.routingPackIds = it },
+                    enabled = packOptions.isNotEmpty(),
+                    supportingText = if (packOptions.isEmpty()) stringResource(R.string.smartpool_routing_packs_empty_hint)
+                    else stringResource(R.string.smartpool_routing_packs_summary, uiState.routingPackIds.size, packOptions.size),
+                    dialogTitle = stringResource(R.string.smartpool_routing_packs_dialog_title)
+                )
                 val valMethods = listOf(stringResource(R.string.smartpool_val_normal_ping), stringResource(R.string.smartpool_val_okhttp))
                 val currentValMethod = if (uiState.validationMethod == SmartPoolUiState.METHOD_OKHTTP) valMethods[1] else valMethods[0]
                 FormDropdownField(label = stringResource(R.string.smartpool_validation_method), value = currentValMethod, options = valMethods, onValueChange = { sel ->

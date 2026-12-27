@@ -8,6 +8,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.smartpool.SmartPoolConstants
 import com.v2ray.ang.smartpool.SmartPoolManager
+import com.v2ray.ang.smartpool.SmartPoolRoutingPlan
 
 class SmartPoolUiState(
     remarks: String = SmartPoolConstants.SMART_POOL_REMARKS,
@@ -32,6 +33,12 @@ class SmartPoolUiState(
     var subUpdateInterval by mutableStateOf(subUpdateInterval)
     var portLimit by mutableStateOf(portLimit)
 
+    /** Ids of the routing packs (from JSON balancer subscriptions) applied to this pool. */
+    var routingPackIds by mutableStateOf<Set<String>>(emptySet())
+
+    /** Packs the editor can offer; loaded by the activity from the store (a composable never reads MMKV). */
+    var routingPackOptions by mutableStateOf<List<SmartPoolRoutingPackOption>>(emptyList())
+
     var isRemarksError by mutableStateOf(false)
     var isRegexError by mutableStateOf(false)
 
@@ -51,7 +58,12 @@ class SmartPoolUiState(
             smartPoolTolerance = tolerance.toDoubleOrNull() ?: 30.0,
             smartPoolValidationMethod = validationMethod,
             smartPoolSubUpdateInterval = subUpdateInterval,
-            smartPoolPortLimit = parsedLimit
+            smartPoolPortLimit = parsedLimit,
+            smartPoolRoutingPackIds = routingPackIds
+                .filter { it.isNotBlank() }
+                .sorted()
+                .joinToString(",")
+                .takeIf { it.isNotBlank() }
         )
     }
 
@@ -63,9 +75,13 @@ class SmartPoolUiState(
         const val METHOD_NORMAL_PING = "normal_ping"
         const val METHOD_OKHTTP = "okhttp"
 
-        fun fromProfileItem(profile: ProfileItem, fallbackSubId: String = ""): SmartPoolUiState {
+        fun fromProfileItem(
+            profile: ProfileItem,
+            fallbackSubId: String = "",
+            routingPackOptions: List<SmartPoolRoutingPackOption> = emptyList()
+        ): SmartPoolUiState {
             val assignedSubId = profile.subscriptionId.ifBlank { fallbackSubId }
-            return SmartPoolUiState(
+            val state = SmartPoolUiState(
                 remarks = profile.remarks.ifBlank { SmartPoolConstants.SMART_POOL_REMARKS },
                 subscriptionId = assignedSubId,
                 targetSubId = SmartPoolManager.normalizeTargetSubId(profile.smartPoolTargetSubId) ?: "",
@@ -77,6 +93,20 @@ class SmartPoolUiState(
                 subUpdateInterval = profile.smartPoolSubUpdateInterval ?: "",
                 portLimit = (profile.smartPoolPortLimit ?: SmartPoolConstants.DEFAULT_PORT_LIMIT).toString()
             )
+            state.routingPackOptions = routingPackOptions
+            val saved = SmartPoolRoutingPlan.parseIds(profile.smartPoolRoutingPackIds).toSet()
+            // An option list that is known drops ids whose pack is gone; without a list the saved
+            // selection is kept untouched, so opening and saving the editor cannot lose it.
+            state.routingPackIds = if (routingPackOptions.isEmpty()) saved else saved.intersect(routingPackOptions.map { it.id }.toSet())
+            return state
         }
     }
 }
+
+/** One routing pack as the pool editor lists it: which balancer, which subscription, how many rules. */
+data class SmartPoolRoutingPackOption(
+    val id: String,
+    val label: String,
+    val sourceRemarks: String,
+    val ruleCount: Int
+)

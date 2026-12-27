@@ -20,6 +20,10 @@ class SmartPoolStatusServer(
     private var serverSocket: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
 
+    /** Compact routing-pack summary for `/status`; `null` omits the field (no packs selected). */
+    @Volatile
+    var routingSummary: Map<String, Any?>? = null
+
     fun start() {
         if (isRunning.compareAndSet(false, true)) {
             pool.execute { listenLoop() }
@@ -92,7 +96,7 @@ class SmartPoolStatusServer(
         val nativeHeap = try { (Debug.getNativeHeapAllocatedSize() / (1024 * 1024)).toInt() } catch (_: Throwable) { 0 }
 
 
-        val data = mapOf(
+        val data = mutableMapOf<String, Any?>(
             "leader" to leader?.let {
                 mapOf(
                     "remarks" to it.profile.remarks,
@@ -151,6 +155,7 @@ class SmartPoolStatusServer(
                 "nativeHeapMb" to nativeHeap
             )
         )
+        routingSummary?.let { data["routing"] = it }
         return JsonUtil.toJson(data)
     }
 }

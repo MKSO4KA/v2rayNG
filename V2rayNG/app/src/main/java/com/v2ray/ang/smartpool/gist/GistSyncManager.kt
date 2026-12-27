@@ -94,6 +94,13 @@ object GistSyncManager {
             profile.smartPoolPortLimit = rule.portLimit
             profile.smartPoolSubUpdateInterval = rule.subUpdateInterval
             profile.smartPoolTargetSubId = rule.sourceGroup
+            rule.routingPacks
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                ?.distinct()
+                ?.takeIf { it.isNotEmpty() }
+                ?.joinToString(",")
+                ?.let { profile.smartPoolRoutingPackIds = it }
 
             val targetGuid = existingEntry?.key.orEmpty()
             MmkvManager.encodeServerConfig(targetGuid, profile)

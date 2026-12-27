@@ -424,6 +424,12 @@
     <string name="smartpool_val_okhttp">OkHttp (HTTP Ping)</string>
     <string name="smartpool_sub_update_interval">Subscription auto-update interval [Optional]</string>
     <string name="smartpool_port_limit">Max Active Ports Limit (16-1024)</string>
+    <string name="smartpool_routing_packs">Routing packs from balancers</string>
+    <string name="smartpool_routing_packs_none">None selected</string>
+    <string name="smartpool_routing_packs_summary">Selected: %1$d/%2$d</string>
+    <string name="smartpool_routing_packs_empty_hint">No routing packs yet: refresh a JSON subscription with balancers</string>
+    <string name="smartpool_routing_packs_dialog_title">Select routing packs</string>
+    <string name="smartpool_routing_packs_option">%1$s — %2$s, rules: %3$d</string>
 
     <!-- Gist Settings -->
     <string name="title_gist_settings">Gist &amp; Auto Rules</string>

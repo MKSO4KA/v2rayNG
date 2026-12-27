@@ -44,7 +44,8 @@ object SmartPoolConfigBuilder {
     fun buildMultiInboundConfig(
         context: Context?,
         rawNodes: List<ProfileItem>,
-        maxPorts: Int = SmartPoolConstants.DEFAULT_PORT_LIMIT
+        maxPorts: Int = SmartPoolConstants.DEFAULT_PORT_LIMIT,
+        routingPacks: List<RulesBean> = emptyList()
     ): V2rayConfig {
         val startedAtNs = System.nanoTime()
         val deduped = SmartPoolNodeFilter.filterAndDeduplicate(rawNodes)
@@ -140,6 +141,14 @@ object SmartPoolConfigBuilder {
             outbound.tag = outTag
             v2rayConfig.outbounds.add(outbound)
             v2rayConfig.routing.rules.add(RulesBean(type = "field", inboundTag = arrayListOf(inTag), outboundTag = outTag))
+        }
+
+        // Routing packs go below every in-3000X rule and above the private-IP rule: placed higher, a
+        // domain rule of a pack would swallow the traffic of the pool ports and bypass the leader.
+        if (routingPacks.isNotEmpty()) {
+            val lastInboundRule = v2rayConfig.routing.rules.indexOfLast { !it.inboundTag.isNullOrEmpty() }
+            val insertAt = if (lastInboundRule >= 0) lastInboundRule + 1 else v2rayConfig.routing.rules.size
+            v2rayConfig.routing.rules.addAll(insertAt, routingPacks)
         }
 
         v2rayConfig.outbounds.add(OutboundBean(protocol = "freedom", tag = "direct", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))

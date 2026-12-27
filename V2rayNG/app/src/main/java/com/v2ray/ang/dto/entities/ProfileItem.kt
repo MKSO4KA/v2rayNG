@@ -77,6 +77,8 @@ data class ProfileItem(
     var smartPoolPortLimit: Int? = null,
     var smartPoolTargetSubId: String? = null,
     var smartPoolRuleId: String? = null,
+    /** CSV of [com.v2ray.ang.smartpool.BalancerRoutingPack] ids applied to this pool; `null` = none. */
+    var smartPoolRoutingPackIds: String? = null,
 ) {
 
     companion object {

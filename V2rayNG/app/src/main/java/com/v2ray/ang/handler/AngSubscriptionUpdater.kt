@@ -67,6 +67,7 @@ object AngSubscriptionUpdater {
 
         val count = parseConfigViaSub(configText, it.guid, false)
         LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📋 [Подписка] Распарсено $count узлов для группы '${it.subscription.remarks}'")
+        captureRoutingPacks(configText, it.guid, it.subscription.remarks)
         return if (count > 0) {
             val serverGuids = MmkvManager.decodeServerList(it.guid)
             val parsedNodes = serverGuids.mapNotNull { guid -> MmkvManager.decodeServerConfig(guid) }
@@ -93,6 +94,29 @@ object AngSubscriptionUpdater {
             SubscriptionUpdateResult(configCount = count, successCount = 1)
         } else {
             SubscriptionUpdateResult(failureCount = 1)
+        }
+    }
+
+    /**
+     * Keeps the `routing` of a JSON subscription that carries balancers: the upstream routing is
+     * harvested into [com.v2ray.ang.smartpool.BalancerRoutingPack]s and stored per subscription, so
+     * the owner can pick it in the pool editor. A URI subscription, a payload without routing or a
+     * broken JSON gives no packs and writes nothing; a failure here never fails the update.
+     */
+    private fun captureRoutingPacks(configText: String, subId: String, subRemarks: String) {
+        runCatching {
+            val packs = com.v2ray.ang.smartpool.BalancerRoutingExtractor
+                .extractFromPayload(configText, subId, subRemarks)
+            if (packs.isEmpty()) return@runCatching
+            com.v2ray.ang.smartpool.BalancerRoutingPackStore
+                .saveForSubscription(subId, subRemarks, packs)
+            val ruleCount = packs.sumOf { it.ruleCount() }
+            LogUtil.i(
+                com.v2ray.ang.smartpool.SmartPoolConstants.TAG,
+                "📦 [RoutingPack] Подписка '$subRemarks': паков ${packs.size} (правил $ruleCount)"
+            )
+        }.onFailure {
+            LogUtil.w(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📦 [RoutingPack] Паки подписки '$subRemarks' не извлечены", it)
         }
     }
 

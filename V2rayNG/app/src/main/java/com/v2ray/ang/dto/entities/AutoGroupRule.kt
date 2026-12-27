@@ -16,7 +16,9 @@ data class AutoGroupRule(
     var type: String = TYPE_LEAST_PING,
     var tolerance: Double? = DEFAULT_TOLERANCE,
     var interval: String? = DEFAULT_INTERVAL,
-    var isFromGist: Boolean = false
+    var isFromGist: Boolean = false,
+    /** CSV of routing pack ids the pool of this rule applies; blank keeps the pool's own choice. */
+    var routingPackIds: String? = null
 ) : Serializable {
 
     companion object {

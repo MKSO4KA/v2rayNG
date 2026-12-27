@@ -135,7 +135,8 @@ object QuickTileResolver {
             smartPoolPolicyType == other.smartPoolPolicyType &&
             smartPoolInterval == other.smartPoolInterval &&
             smartPoolTolerance == other.smartPoolTolerance &&
-            smartPoolTargetSubId == other.smartPoolTargetSubId
+            smartPoolTargetSubId == other.smartPoolTargetSubId &&
+            smartPoolRoutingPackIds == other.smartPoolRoutingPackIds
 
     private fun ProfileItem.applyPoolSettings(other: ProfileItem) {
         subscriptionId = other.subscriptionId
@@ -146,5 +147,6 @@ object QuickTileResolver {
         smartPoolInterval = other.smartPoolInterval
         smartPoolTolerance = other.smartPoolTolerance
         smartPoolTargetSubId = other.smartPoolTargetSubId
+        smartPoolRoutingPackIds = other.smartPoolRoutingPackIds
     }
 }

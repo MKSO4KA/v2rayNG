@@ -44,7 +44,8 @@ object GistAutoRuleProvider {
         val regex: String? = null,
         val strategy: String? = null,
         val tolerance: Double? = null,
-        val interval: String? = null
+        val interval: String? = null,
+        val routingPacks: List<String>? = null
     )
 
     /** Outcome of [resolveRules]: the rules to materialise plus a fresh Gist payload, if any. */
@@ -100,7 +101,13 @@ object GistAutoRuleProvider {
                 type = mapStrategyToType(dto.strategy),
                 tolerance = dto.tolerance ?: AutoGroupRule.DEFAULT_TOLERANCE,
                 interval = dto.interval?.takeIf { it.isNotBlank() } ?: AutoGroupRule.DEFAULT_INTERVAL,
-                isFromGist = true
+                isFromGist = true,
+                routingPackIds = dto.routingPacks
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotBlank() }
+                    ?.distinct()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.joinToString(",")
             )
         }
     }
@@ -165,6 +172,8 @@ object GistAutoRuleProvider {
         // while a pool that is rebuilt without a scope keeps the one it already carries.
         profile.smartPoolTargetSubId = targetSubId.ifBlank { base?.smartPoolTargetSubId.orEmpty() }
         profile.smartPoolRuleId = rule.id.trim().ifEmpty { base?.smartPoolRuleId }
+        // Only a rule that names packs replaces the choice; otherwise the pool keeps what it has.
+        rule.routingPackIds?.trim()?.takeIf { it.isNotBlank() }?.let { profile.smartPoolRoutingPackIds = it }
         return profile
     }
 

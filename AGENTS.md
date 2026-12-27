@@ -115,10 +115,12 @@ real runs on `ca8fcf7` **inside the v2rayNG app** (debug `com.v2ray.ang.fdroid`,
 `adb install -r` from the APK built at that stage — otherwise acceptance runs on an old build and
 proves nothing). Without such a run the acceptance does NOT count. Run everything: nodes (a real
 subscription), pool behaviour (hot / warm / standbys / stash / cold, recruiter, balancer, dispatcher
-10808, status 29998, ports 30001+). Test through the SmartPool group **`Overseas Auto`** (the owner
-sits on it). Explicitly rule out the "only one node, the leader, is reachable" outcome: prove other
-nodes and pools work too. A checklist item not checked on the device is `НЕ ПРОВЕРЕНО`, never
-`ПОДТВЕРЖДЕНО`.
+10808, status 29998, ports 30001+). Test on ONE subscription — **`import sub`** (the owner's word
+"group" means the subscription, not the `Overseas Auto` auto-group; if a SmartPool pool inside it is
+driven by an auto-group, take that into account, but the base subscription for the test is
+`import sub` and other groups/subscriptions are not needed). Explicitly rule out the "only one node,
+the leader, is reachable" outcome: prove other nodes and pools work too. A checklist item not checked
+on the device is `НЕ ПРОВЕРЕНО`, never `ПОДТВЕРЖДЕНО`.
 
 ## Rules for agents
 
@@ -135,7 +137,7 @@ nodes and pools work too. A checklist item not checked on the device is `НЕ П
 - Unknown or unfinished work goes into the report as `НЕ ПРОВЕРЕНО` with the reason — never as done.
 - A stage-3 acceptance without a real device run in the v2rayNG app does not count: the report has
   to show device evidence (logcat, `/status` on 29998, `curl` through 10808/10807, listening sockets,
-  screenshots), obtained in the app through the SmartPool group `Overseas Auto`, with more than just
+  screenshots), obtained in the app on the subscription `import sub`, with more than just
   the leader node proven to work.
 - Keep `tmp-agents/trace-NN.md` and your section of `docs/state/<task>.md` up to date while you work;
   both outlive the stage. Deleting the trace is a defect, not tidiness.

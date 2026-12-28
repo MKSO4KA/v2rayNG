@@ -172,9 +172,11 @@ object CoreConfigManager {
         }
     }
 
-    internal fun configureRouting(v2rayConfig: V2rayConfig) {
+    internal fun configureRouting(
+        v2rayConfig: V2rayConfig,
+        blacklistPatterns: List<String> = com.v2ray.ang.smartpool.gist.GistSyncManager.getSavedBlacklistPatterns()
+    ) {
         v2rayConfig.routing.domainStrategy = "AsIs"
-        val blacklistPatterns = com.v2ray.ang.smartpool.gist.GistSyncManager.getSavedBlacklistPatterns()
         if (blacklistPatterns.isNotEmpty()) {
             val domains = ArrayList<String>()
             val ips = ArrayList<String>()

@@ -46,7 +46,8 @@ object SmartPoolConfigBuilder {
         context: Context?,
         rawNodes: List<ProfileItem>,
         maxPorts: Int = SmartPoolConstants.DEFAULT_PORT_LIMIT,
-        routingPacks: List<RulesBean> = emptyList()
+        routingPacks: List<RulesBean> = emptyList(),
+        blacklistPatterns: List<String> = GistSyncManager.getSavedBlacklistPatterns()
     ): V2rayConfig {
         val startedAtNs = System.nanoTime()
         val deduped = SmartPoolNodeFilter.filterAndDeduplicate(rawNodes)
@@ -75,24 +76,21 @@ object SmartPoolConfigBuilder {
         v2rayConfig.routing.rules.clear()
         v2rayConfig.routing.domainStrategy = "IPIfNonMatch"
 
-        val blacklistPatterns = GistSyncManager.getSavedBlacklistPatterns()
-        if (blacklistPatterns.isNotEmpty()) {
-            val domains = ArrayList<String>()
-            val ips = ArrayList<String>()
-            blacklistPatterns.forEach {
-                if (it.startsWith("ip:") || it.startsWith("geoip:")) ips.add(it)
-                else domains.add(it)
-            }
-            if (domains.isNotEmpty() || ips.isNotEmpty()) {
-                v2rayConfig.routing.rules.add(
-                    RulesBean(
-                        type = "field",
-                        outboundTag = "block",
-                        domain = if (domains.isNotEmpty()) domains else null,
-                        ip = if (ips.isNotEmpty()) ips else null
-                    )
+        val blacklistDomains = ArrayList<String>()
+        val blacklistIps = ArrayList<String>()
+        blacklistPatterns.forEach {
+            if (it.startsWith("ip:") || it.startsWith("geoip:")) blacklistIps.add(it)
+            else blacklistDomains.add(it)
+        }
+        if (blacklistDomains.isNotEmpty() || blacklistIps.isNotEmpty()) {
+            v2rayConfig.routing.rules.add(
+                RulesBean(
+                    type = "field",
+                    outboundTag = AppConfig.TAG_BLOCKED,
+                    domain = if (blacklistDomains.isNotEmpty()) blacklistDomains else null,
+                    ip = if (blacklistIps.isNotEmpty()) blacklistIps else null
                 )
-            }
+            )
         }
 
         validNodes.forEachIndexed { i, node ->

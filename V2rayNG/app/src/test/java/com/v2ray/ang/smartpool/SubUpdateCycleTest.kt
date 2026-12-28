@@ -154,7 +154,8 @@ class SubUpdateCycleTest {
         assertTrue(cycle.isExpired(started + SubUpdateLimits.CYCLE_DEADLINE_MS))
         assertEquals(SubUpdateLimits.MAX_NODE_ATTEMPTS, 24)
         assertEquals(SubUpdateLimits.MAX_EPHEMERAL_NODES, 16)
-        assertEquals(SubUpdateLimits.ATTEMPT_TIMEOUT_MS, 6_000L)
+        // Отчёт 56 (D55-1): таймаут попытки поднят 6 000 → 10 000 мс, дедлайн цикла прежний 120 000 мс.
+        assertEquals(SubUpdateLimits.ATTEMPT_TIMEOUT_MS, 10_000L)
         assertEquals(SubUpdateLimits.CYCLE_DEADLINE_MS, 120_000L)
     }
 

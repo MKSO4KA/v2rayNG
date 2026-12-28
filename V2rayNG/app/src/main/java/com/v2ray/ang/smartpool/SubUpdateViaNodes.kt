@@ -53,6 +53,7 @@ object SubUpdateViaNodes {
             if (resp.isSuccess && !resp.body.isNullOrBlank() && isUsablePayload(resp.body)) {
                 val nodes = SmartSubFetcher.parseNodesFromPayload(resp.body, logTelemetry = false).size
                 cycle.markSucceeded(VIA_POOL, node.remarks, node.localPort)
+                log("📥 [SubUpdate] Нода '${node.remarks}' (порт ${node.localPort}): тело ${bodyLabel(resp)}")
                 log("✅ [SubUpdate] Получено через ноду '${node.remarks}' (порт ${node.localPort}): статус ${resp.status}, узлов $nodes")
                 return SubFetchAttempt(
                     status = resp.status,
@@ -68,13 +69,35 @@ object SubUpdateViaNodes {
             val reason = when {
                 resp.status == null -> resp.error ?: SubNodeHttpFetcher.ERR_IO
                 resp.status !in 200..299 -> "status=${resp.status}"
+                // 2xx, но тело неполное/битое: ошибка мини-клиента важнее «пустого тела» (D55-1).
+                resp.error != null -> resp.error
                 resp.body.isNullOrBlank() -> SubNodeHttpFetcher.ERR_EMPTY
                 else -> "nodes=0"
+            }
+            if (resp.error == SubNodeHttpFetcher.ERR_TRUNCATED) {
+                warn(
+                    "✂️ [SubUpdate] Обрезано тело через ноду '${node.remarks}' (порт ${node.localPort}): " +
+                        "${truncatedLabel(resp)} → в ЧС"
+                )
             }
             cycle.markFailed(node.key, reason)
             warn("🚫 [SubUpdate] Нода '${node.remarks}' (порт ${node.localPort}) в ЧС цикла: $reason")
         }
         return SubFetchAttempt(error = "pool_exhausted")
+    }
+
+    /** Тело ответа для лога: байты против Content-Length, без URL/токенов/адресов (D55-1). */
+    private fun bodyLabel(resp: SubHttpResponse): String = when {
+        resp.contentLength != null -> "${resp.bytes} из ${resp.contentLength} байт (status ${resp.status})"
+        resp.chunked -> "${resp.bytes} байт (chunked, status ${resp.status})"
+        else -> "${resp.bytes} байт (до EOF, status ${resp.status})"
+    }
+
+    /** Сколько успело прийти при обрезке: для Content-Length — «X из Y», иначе — «X байт». */
+    private fun truncatedLabel(resp: SubHttpResponse): String = when {
+        resp.contentLength != null -> "${resp.bytes} из ${resp.contentLength} байт"
+        resp.chunked -> "${resp.bytes} байт (chunked оборван)"
+        else -> "${resp.bytes} байт (до EOF)"
     }
 
     const val VIA_POOL = "pool"

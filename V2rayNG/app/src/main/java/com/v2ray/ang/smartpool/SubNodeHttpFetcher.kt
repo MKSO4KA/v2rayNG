@@ -12,9 +12,22 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-/** Ответ мини-клиента «HTTP через ноду»: либо статус+тело, либо ошибка (без секретов). */
-data class SubHttpResponse(val status: Int?, val body: String?, val error: String?) {
-    val isSuccess: Boolean get() = status != null && status in 200..299
+/**
+ * Ответ мини-клиента «HTTP через ноду»: либо статус+тело, либо ошибка (без секретов).
+ * [bytes] — сколько байт тела реально пришло по проводу, [contentLength] — размер из заголовка
+ * (`null` — заголовка нет), [chunked] — тело пришло в `Transfer-Encoding: chunked`.
+ * Числа нужны только для телеметрии и классификации обрезки (D55-1, отчёт 56, без секретов).
+ */
+data class SubHttpResponse(
+    val status: Int?,
+    val body: String?,
+    val error: String?,
+    val bytes: Int = 0,
+    val contentLength: Int? = null,
+    val chunked: Boolean = false
+) {
+    /** Успех — только 2xx БЕЗ ошибки: `200` с обрезанным телом успехом не считается (D55-1). */
+    val isSuccess: Boolean get() = status != null && status in 200..299 && error == null
 }
 
 /**
@@ -37,6 +50,10 @@ object SubNodeHttpFetcher {
     const val ERR_BAD_URL = "url"
     const val ERR_EMPTY = "empty"
     const val ERR_IO = "io"
+    /** Тело пришло не полностью (меньше Content-Length / оборван chunked) — не успех (D55-1). */
+    const val ERR_TRUNCATED = "truncated"
+    /** Тело не распаковалось (битый или обрезанный gzip) — не успех (D55-1). */
+    const val ERR_GZIP = "gzip"
 
     /**
      * Выполняет GET [url] через SOCKS5-инбаунд ноды на `127.0.0.1:[socksPort]`.
@@ -162,8 +179,10 @@ object SubNodeHttpFetcher {
             transport.getOutputStream().flush()
 
             // 6) Ответ: статус-строка, заголовки, тело.
-            val response = readResponse(transport, deadline)
-            response
+            // D55-1 (отчёт 56): для plain HTTP читаем ответ ТЕМ ЖЕ буфером, что читал SOCKS-хендшейк,
+            // — исключаем даже теоретическую потерю байт, уже попавших в старый BufferedInputStream.
+            val responseInput = if (transport === plain) input else BufferedInputStream(transport.getInputStream())
+            readResponse(transport, responseInput, deadline)
         } catch (e: SocketTimeoutException) {
             SubHttpResponse(null, null, ERR_TIMEOUT)
         } catch (e: java.net.ConnectException) {
@@ -207,9 +226,8 @@ object SubNodeHttpFetcher {
         return sb.toString()
     }
 
-    private fun readResponse(socket: Socket, deadline: Long): SubHttpResponse {
+    private fun readResponse(socket: Socket, input: InputStream, deadline: Long): SubHttpResponse {
         socket.soTimeout = remaining(deadline).coerceAtLeast(1L).toInt()
-        val input = BufferedInputStream(socket.getInputStream())
         val head = readHead(input, deadline) ?: return SubHttpResponse(null, null, ERR_TIMEOUT)
         val text = String(head, Charsets.ISO_8859_1)
         val lines = text.split("\r\n")
@@ -223,19 +241,49 @@ object SubNodeHttpFetcher {
                 headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
             }
         }
-        val bytes = when {
-            headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true ->
-                readChunked(input, deadline) ?: return SubHttpResponse(null, null, ERR_TIMEOUT)
-            headers["content-length"]?.toIntOrNull() != null -> {
-                val len = headers["content-length"]!!.toInt().coerceAtLeast(0)
-                readFullyStream(input, len, deadline)
-                    ?: return SubHttpResponse(null, null, ERR_TIMEOUT)
+        val chunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+        val contentLength = headers["content-length"]?.trim()?.toIntOrNull()
+        // D55-1 (отчёт 56): недобор тела при известной длине/оборванный chunked — ОШИБКА попытки,
+        // а не `200` с частью тела: иначе подписка молча урезается (42 узла из 236 на устройстве).
+        val bodyBytes: ByteArray = when {
+            chunked -> when (val read = readChunked(input, deadline)) {
+                is BodyRead.Ok -> read.bytes
+                BodyRead.Timeout -> return SubHttpResponse(null, null, ERR_TIMEOUT, chunked = true)
+                is BodyRead.Truncated -> return SubHttpResponse(
+                    status, null, ERR_TRUNCATED, bytes = read.bytesRead, chunked = true
+                )
             }
-            else -> readFullyStream(input, Int.MAX_VALUE, deadline)
-                ?: return SubHttpResponse(null, null, ERR_TIMEOUT)
+            contentLength != null -> {
+                val len = contentLength.coerceAtLeast(0)
+                when (val read = readExact(input, len, deadline)) {
+                    is BodyRead.Ok -> read.bytes
+                    BodyRead.Timeout -> return SubHttpResponse(null, null, ERR_TIMEOUT, contentLength = len)
+                    is BodyRead.Truncated -> return SubHttpResponse(
+                        status, null, ERR_TRUNCATED, bytes = read.bytesRead, contentLength = len
+                    )
+                }
+            }
+            // Ни Content-Length, ни chunked: тело — всё до закрытия потока (это по определению полно).
+            else -> when (val read = readToEof(input, deadline)) {
+                is BodyRead.Ok -> read.bytes
+                BodyRead.Timeout -> return SubHttpResponse(null, null, ERR_TIMEOUT)
+                is BodyRead.Truncated -> return SubHttpResponse(status, null, ERR_TRUNCATED, bytes = read.bytesRead)
+            }
         }
-        val body = if (bytes.isEmpty()) "" else SmartSubFetcher.decompressBytes(bytes, headers["content-encoding"])
-        return SubHttpResponse(status, body, null)
+        if (bodyBytes.isEmpty()) {
+            return SubHttpResponse(status, "", null, bytes = 0, contentLength = contentLength, chunked = chunked)
+        }
+        val body = try {
+            SmartSubFetcher.decompressBytesStrict(bodyBytes, headers["content-encoding"])
+        } catch (e: Exception) {
+            // Битый/обрезанный gzip — ошибка, а не «текст из сырых байт» (D55-1).
+            return SubHttpResponse(
+                status, null, ERR_GZIP, bytes = bodyBytes.size, contentLength = contentLength, chunked = chunked
+            )
+        }
+        return SubHttpResponse(
+            status, body, null, bytes = bodyBytes.size, contentLength = contentLength, chunked = chunked
+        )
     }
 
     private fun readHead(input: InputStream, deadline: Long): ByteArray? {
@@ -257,23 +305,34 @@ object SubNodeHttpFetcher {
         }
     }
 
-    private fun readChunked(input: InputStream, deadline: Long): ByteArray? {
+    /**
+     * `Transfer-Encoding: chunked`. Оборванный поток (EOF на размере чанка, недобор байт чанка,
+     * несовпадение размера) — [BodyRead.Truncated], истечение дедлайна — [BodyRead.Timeout].
+     */
+    private fun readChunked(input: InputStream, deadline: Long): BodyRead {
         val out = ByteArrayOutputStream()
         while (true) {
-            val sizeLine = readLine(input, deadline) ?: return null
+            val sizeLine = readLine(input, deadline) ?: return BodyRead.Timeout
+            // Пустая строка размера — поток закрыт до очередного чанка (EOF).
+            if (sizeLine.isEmpty()) return BodyRead.Truncated(out.size())
             val sizeHex = sizeLine.substringBefore(';').trim()
-            val size = sizeHex.toIntOrNull(16) ?: return null
+            val size = sizeHex.toIntOrNull(16) ?: return BodyRead.Truncated(out.size())
             if (size == 0) {
-                readLine(input, deadline)
-                return out.toByteArray()
+                readLine(input, deadline) // завершающий CRLF/трейлеры: тело уже собрано целиком
+                return BodyRead.Ok(out.toByteArray())
             }
-            val chunk = readFullyStream(input, size, deadline) ?: return null
-            if (chunk.size < size) return null
-            out.write(chunk)
-            readLine(input, deadline) ?: return null
+            when (val chunk = readExact(input, size, deadline)) {
+                is BodyRead.Ok -> out.write(chunk.bytes, 0, chunk.bytes.size)
+                BodyRead.Timeout -> return BodyRead.Timeout
+                is BodyRead.Truncated -> return BodyRead.Truncated(out.size() + chunk.bytesRead)
+            }
+            val crlf = readLine(input, deadline) ?: return BodyRead.Timeout
+            // После данных чанка обязан идти ровно CRLF; любой другой текст — размер чанка не сошёлся.
+            if (crlf.isNotEmpty()) return BodyRead.Truncated(out.size())
         }
     }
 
+    /** Строка до `\n`; `null` — только истёк дедлайн, EOF возвращает то, что успело прийти. */
     private fun readLine(input: InputStream, deadline: Long): String? {
         val sb = StringBuilder()
         while (true) {
@@ -287,23 +346,34 @@ object SubNodeHttpFetcher {
     }
 
     /**
-     * Читает тело: ровно [size] байт, а при `size == Int.MAX_VALUE` — до EOF (ответ без
-     * Content-Length и без chunked). Короткий поток не ошибка: возвращается то, что пришло.
+     * Ровно [size] байт тела (из `Content-Length` или чанка). Короткий поток — [BodyRead.Truncated]:
+     * D55-1 (отчёт 56), раньше возвращались частичные байты как успех.
      */
-    private fun readFullyStream(input: InputStream, size: Int, deadline: Long): ByteArray? {
+    private fun readExact(input: InputStream, size: Int, deadline: Long): BodyRead {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
-        val unlimited = size == Int.MAX_VALUE
         var total = 0
-        while (unlimited || total < size) {
-            if (remaining(deadline) <= 0) return null
-            val want = if (unlimited) buf.size else minOf(buf.size, size - total)
+        while (total < size) {
+            if (remaining(deadline) <= 0) return BodyRead.Timeout
+            val want = minOf(buf.size, size - total)
             val read = input.read(buf, 0, want)
-            if (read < 0) break
+            if (read < 0) return BodyRead.Truncated(total)
             out.write(buf, 0, read)
             total += read
         }
-        return out.toByteArray()
+        return BodyRead.Ok(out.toByteArray())
+    }
+
+    /** Тело без длины и без chunked: читается до EOF (EOF здесь и есть конец тела). */
+    private fun readToEof(input: InputStream, deadline: Long): BodyRead {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            if (remaining(deadline) <= 0) return BodyRead.Timeout
+            val read = input.read(buf, 0, buf.size)
+            if (read < 0) return BodyRead.Ok(out.toByteArray())
+            out.write(buf, 0, read)
+        }
     }
 
     private fun readFully(input: DataInputStream, length: Int, deadline: Long): ByteArray? {
@@ -340,4 +410,11 @@ object SubNodeHttpFetcher {
             if (addr is java.net.Inet6Address) addr.address else null
         }.getOrNull()
     }
+}
+
+/** Итог чтения тела HTTP-ответа: полное тело, обрезка (D55-1) или истёкший дедлайн. */
+private sealed interface BodyRead {
+    class Ok(val bytes: ByteArray) : BodyRead
+    data class Truncated(val bytesRead: Int) : BodyRead
+    object Timeout : BodyRead
 }

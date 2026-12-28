@@ -189,6 +189,72 @@ class SubUpdateCascadeTest {
         assertEquals(2, cycle.nodeCandidates)
     }
 
+    /**
+     * D55-1 (отчёт 56): первая нода отдаёт `200` с ОБРЕЗАННЫМ телом → ошибка `truncated`, нода в ЧС
+     * цикла, перебор идёт ко второй ноде, которая отдаёт полное тело; счётчики и `lastVia` верные.
+     */
+    @Test
+    fun testTruncatedBodyGoesToBlacklistAndNextNodeSucceeds() {
+        val cycle = SubUpdateCycle(14L, "sub-1")
+        val tried = mutableListOf<Int>()
+        val nodes = listOf(
+            SubUpdateNode("hash-1", "Node-1", 30001, 50),
+            SubUpdateNode("hash-2", "Node-2", 30002, 80)
+        )
+        val walkerLogs = mutableListOf<String>()
+        val fullBody = goodPayload
+        val fullBytes = fullBody.toByteArray(Charsets.UTF_8).size
+
+        val attempt = SubUpdateViaNodes.fetch(
+            url = "http://sub.example/x",
+            profile = MimicryProfile(),
+            cycle = cycle,
+            candidates = nodes,
+            auth = "ang_internal_pool" to "token",
+            getter = { _, _, port, _, _ ->
+                tried += port
+                if (port == 30001) {
+                    // Как на устройстве: статус 200, а тело короче Content-Length.
+                    SubHttpResponse(
+                        status = 200,
+                        body = null,
+                        error = SubNodeHttpFetcher.ERR_TRUNCATED,
+                        bytes = fullBytes / 2,
+                        contentLength = fullBytes
+                    )
+                } else {
+                    SubHttpResponse(200, fullBody, null, bytes = fullBytes, contentLength = fullBytes)
+                }
+            },
+            isUsablePayload = { it.contains("vless://") },
+            log = { walkerLogs.add(it) },
+            warn = { walkerLogs.add(it) }
+        )
+
+        assertTrue(attempt.accepted, "вторая нода отдала полное тело — успех")
+        assertEquals(30002, attempt.viaPort)
+        assertEquals("Node-2", attempt.viaRemarks)
+        assertEquals(listOf(30001, 30002), tried)
+        assertEquals(2, cycle.nodeAttempts)
+        assertEquals(2, cycle.nodeCandidates)
+        assertEquals(2, cycle.attempts)
+        assertTrue(cycle.isBlacklisted("hash-1"), "обрезавшая тело нода — в ЧС цикла")
+        assertFalse(cycle.isBlacklisted("hash-2"))
+        assertEquals("pool", cycle.lastVia)
+        assertEquals("Node-2", cycle.lastRemarks)
+        assertEquals(30002, cycle.lastPort)
+        assertNull(cycle.lastFailure, "успех очищает последнюю причину отказа")
+        assertTrue(
+            walkerLogs.any { it.contains("✂️ [SubUpdate] Обрезано тело через ноду 'Node-1' (порт 30001): ${fullBytes / 2} из $fullBytes байт → в ЧС") },
+            "обрезка обязана быть видна в WARN: $walkerLogs"
+        )
+        assertTrue(walkerLogs.any { it.contains("в ЧС цикла: truncated") }, "причина в ЧС — truncated: $walkerLogs")
+        assertTrue(
+            walkerLogs.any { it.contains("📥 [SubUpdate] Нода 'Node-2' (порт 30002): тело $fullBytes из $fullBytes байт (status 200)") },
+            "телеметрия байт успешной ноды: $walkerLogs"
+        )
+    }
+
     @Test
     fun testWalkerSkipsBlacklistedNodeOnSameCycle() {
         val cycle = SubUpdateCycle(8L, "sub-1")

@@ -31,7 +31,13 @@ class SubNodeHttpFetcherTest {
         private val bodyMode: BodyMode = BodyMode.CONTENT_LENGTH,
         private val gzip: Boolean = false,
         private val silent: Boolean = false,
-        private val closeAfterGreeting: Boolean = false
+        private val closeAfterGreeting: Boolean = false,
+        /** Отдать только первые N байт тела (Content-Length при этом заявляет полный размер). */
+        private val truncateBodyAt: Int? = null,
+        /** В chunked-режиме оборвать поток после первого чанка (без завершающего `0\r\n\r\n`). */
+        private val chunkedTruncated: Boolean = false,
+        /** Обрезать сам gzip-поток (недостающий трейлер), Content-Length честный — тело «полное». */
+        private val gzipTruncated: Boolean = false
     ) : AutoCloseable {
         private val serverSocket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val port: Int get() = serverSocket.localPort
@@ -99,7 +105,12 @@ class SubNodeHttpFetcherTest {
                     lastRequestLine = request.lineSequence().firstOrNull()
                     lastRequestHeaders = request
 
-                    val payload = if (gzip) gzipOf(body) else body
+                    val fullPayload = if (gzip) gzipOf(body) else body
+                    val payload = if (gzipTruncated) {
+                        fullPayload.copyOfRange(0, (fullPayload.size - 6).coerceAtLeast(1))
+                    } else {
+                        fullPayload
+                    }
                     val response = buildResponse(statusLine, payload)
                     output.write(response)
                     output.flush()
@@ -118,7 +129,8 @@ class SubNodeHttpFetcherTest {
                 BodyMode.CONTENT_LENGTH -> {
                     sb.append("Content-Length: ").append(payload.size).append("\r\n\r\n")
                     bytes.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
-                    bytes.write(payload)
+                    val toSend = truncateBodyAt?.let { it.coerceIn(0, payload.size) } ?: payload.size
+                    bytes.write(payload, 0, toSend)
                 }
                 BodyMode.CHUNKED -> {
                     sb.append("Transfer-Encoding: chunked\r\n\r\n")
@@ -129,6 +141,7 @@ class SubNodeHttpFetcherTest {
                     bytes.write("${first.size.toString(16)}\r\n".toByteArray())
                     bytes.write(first)
                     bytes.write("\r\n".toByteArray())
+                    if (chunkedTruncated) return bytes.toByteArray()
                     if (second.isNotEmpty()) {
                         bytes.write("${second.size.toString(16)}\r\n".toByteArray())
                         bytes.write(second)
@@ -171,6 +184,93 @@ class SubNodeHttpFetcherTest {
     }
 
     private fun url() = "http://node-target.example/sub.txt"
+
+    private fun get(server: FakeSocksServer, timeoutMs: Long = 5_000) = SubNodeHttpFetcher.get(
+        url = url(),
+        profile = MimicryProfile(),
+        socksPort = server.port,
+        auth = "ang_internal_pool" to "secret-token",
+        timeoutMs = timeoutMs
+    )
+
+    /** D55-1 (отчёт 56): `Content-Length: N` и ровно N байт — успех, тела и байты сходятся. */
+    @Test
+    fun testContentLengthFullBodyIsSuccessWithByteTelemetry() {
+        val payload = "vless://n1#N1\nvless://n2#N2\n".toByteArray(Charsets.UTF_8)
+        FakeSocksServer(body = payload).use { server ->
+            val resp = get(server)
+            assertEquals(200, resp.status)
+            assertTrue(resp.isSuccess, "полное тело с Content-Length — успех")
+            assertNull(resp.error)
+            assertEquals(String(payload, Charsets.UTF_8), resp.body)
+            assertEquals(payload.size, resp.bytes, "телеметрия: прочитано ровно Content-Length")
+            assertEquals(payload.size, resp.contentLength)
+            assertTrue(!resp.chunked)
+        }
+    }
+
+    /** D55-1 (отчёт 56): сервер закрыл поток на половине `Content-Length` — это ОШИБКА, не успех. */
+    @Test
+    fun testTruncatedContentLengthBodyIsErrorNotSuccess() {
+        val payload = "vless://n1#N1\nvless://n2#N2\nvless://n3#N3\n".toByteArray(Charsets.UTF_8)
+        val sent = payload.size / 2
+        FakeSocksServer(body = payload, truncateBodyAt = sent).use { server ->
+            val resp = get(server)
+            assertEquals(200, resp.status, "статус-строка пришла — 200")
+            assertTrue(!resp.isSuccess, "обрезанное тело не может считаться успехом")
+            assertEquals(SubNodeHttpFetcher.ERR_TRUNCATED, resp.error)
+            assertNull(resp.body, "частичное тело не отдаётся как тело ответа")
+            assertEquals(sent, resp.bytes, "видно, сколько байт успело прийти")
+            assertEquals(payload.size, resp.contentLength, "видно ожидаемое Content-Length")
+        }
+    }
+
+    /** D55-1: chunked-поток оборван после первого чанка — ошибка, а не половина подписки. */
+    @Test
+    fun testTruncatedChunkedBodyIsError() {
+        val payload = "vless://c1#C1\nvless://c2#C2\nvless://c3#C3\n".toByteArray(Charsets.UTF_8)
+        FakeSocksServer(body = payload, bodyMode = BodyMode.CHUNKED, chunkedTruncated = true).use { server ->
+            val resp = get(server)
+            assertTrue(!resp.isSuccess, "оборванный chunked — не успех")
+            assertEquals(SubNodeHttpFetcher.ERR_TRUNCATED, resp.error)
+            assertNull(resp.body)
+            assertTrue(resp.chunked, "видно, что тело было chunked")
+            assertEquals(payload.size / 2, resp.bytes, "прочитано ровно первый чанк")
+        }
+    }
+
+    /** D55-1: gzip с недостающим трейлером (тело по HTTP полное) — ошибка, не частичный текст. */
+    @Test
+    fun testTruncatedGzipBodyIsError() {
+        val payload = "vless://g1#G1\nvless://g2#G2\n".toByteArray(Charsets.UTF_8)
+        FakeSocksServer(body = payload, gzip = true, gzipTruncated = true).use { server ->
+            val resp = get(server)
+            assertTrue(!resp.isSuccess, "битый gzip — не успех")
+            assertEquals(SubNodeHttpFetcher.ERR_GZIP, resp.error)
+            assertNull(resp.body)
+        }
+    }
+
+    /** D55-1: подписка из 236 строк (≥100 КБ) через ноду приходит ЦЕЛИКОМ, без обрезки. */
+    @Test
+    fun testLargeSubscriptionPayloadIsDeliveredWhole() {
+        val lines = (1..236).map { i ->
+            "vless://00000000-0000-0000-0000-${"%012d".format(i)}@node$i.example:443" +
+                "?encryption=none&security=tls&type=tcp#Node-$i"
+        }
+        val payload = (lines.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8)
+        assertTrue(payload.size >= 16_000, "payload должен быть не меньше 16 КБ (было ${payload.size} Б)")
+        FakeSocksServer(body = payload).use { server ->
+            val resp = get(server, timeoutMs = 5_000)
+            assertEquals(200, resp.status)
+            assertTrue(resp.isSuccess)
+            assertNull(resp.error)
+            val text = resp.body ?: ""
+            assertEquals(236, text.trim().lines().size, "все 236 строк подписки дошли до разбора")
+            assertEquals(payload.size, resp.bytes, "ни один байт не потерян")
+            assertEquals(payload.size, resp.contentLength)
+        }
+    }
 
     @Test
     fun testSuccessWithAuthAndGzipBody() {

@@ -495,6 +495,18 @@ object SmartSubFetcher {
         return decompressIfNeeded(bytes, contentEncoding)
     }
 
+    /**
+     * Строгая распаковка для мини-клиента «HTTP через ноду» (D55-1, отчёт 56): битый или
+     * обрезанный gzip — исключение, а не тихий возврат сырых байт, как в мягком [decompressBytes].
+     * Тело без gzip-признаков возвращается как UTF-8-текст.
+     */
+    fun decompressBytesStrict(bytes: ByteArray, contentEncoding: String?): String {
+        val looksGzip = (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) ||
+            contentEncoding?.contains("gzip", ignoreCase = true) == true
+        if (!looksGzip) return String(bytes, Charsets.UTF_8)
+        return GZIPInputStream(ByteArrayInputStream(bytes)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
     private fun decompressIfNeeded(bytes: ByteArray, contentEncoding: String?): String {
         if ((bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) || contentEncoding?.contains("gzip") == true) {
             return runCatching {

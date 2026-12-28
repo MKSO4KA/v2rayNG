@@ -176,7 +176,13 @@ class SmartPoolStatusServer(
                     "probed" to (it.probeCount > 0),
                     "probeCount" to it.probeCount,
                     "lastProbeAt" to it.lastProbeAt,
-                    "lastProbeOk" to it.lastProbeOk
+                    "lastProbeOk" to it.lastProbeOk,
+                    // T5-2: классификация отказа пробы — после прежних полей, значения прежних не меняются.
+                    "lastFailStage" to it.lastFailStage,
+                    "lastFailMs" to it.lastFailMs,
+                    "lastFailAt" to it.lastFailAt,
+                    "lastSocksRep" to it.lastSocksRep,
+                    "lastProbeError" to it.lastProbeError
                 )
             },
             "recruiter" to mapOf(
@@ -195,7 +201,8 @@ class SmartPoolStatusServer(
                 "nativeHeapMb" to nativeHeap
             ),
             // T4-3: «сколько нод реально живых» — отделяет «ещё не мерили» от «мерили, не ответило».
-            "probe" to SmartPoolProbeStats.summary(allNodes),
+            // T5-2/T5-3/T5-7: в конец секции добавлены failStages/byProtocolFail/byTrait/failMsAvg/testUrls.
+            "probe" to SmartPoolProbeStats.summary(allNodes, prober?.publicTestUrls().orEmpty()),
             // T6-9: аддитивная секция последнего цикла обновления подписки (старые ключи не меняются).
             "subUpdate" to SubUpdateCycleRegistry.statusSnapshot()
         )

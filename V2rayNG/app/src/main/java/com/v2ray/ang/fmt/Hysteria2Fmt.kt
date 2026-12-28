@@ -33,6 +33,11 @@ object Hysteria2Fmt : FmtBase() {
 
             getItemFormQuery(config, queryParam)
 
+            // T5-4: `getItemFormQuery` берёт транспорт из `type` (дефолт `tcp`) — у hysteria2
+            // транспорта нет, поэтому возвращаем `hysteria`. Иначе ноды hy2 попадали в корзину
+            // `byNetwork:tcp` (отчёты 40/44/46: `hysteria` в `probe.byNetwork` отсутствовал).
+            config.network = NetworkType.HYSTERIA.type
+
             config.security = queryParam["security"] ?: AppConfig.TLS
             config.obfs = queryParam["obfs"]?.takeIf { !it.equals("none", ignoreCase = true) }
             config.obfsPassword = queryParam["obfs-password"]

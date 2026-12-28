@@ -18,12 +18,54 @@ data class SmartNodeState(
     // T4-1: счётчики пробы — отличают «ещё не мерили» (probeCount == 0) от «мерили, не ответило» (lastProbeOk == false).
     var probeCount: Int = 0,
     var lastProbeAt: Long = 0,
-    var lastProbeOk: Boolean = false
+    var lastProbeOk: Boolean = false,
+    // T5-1: классификация отказа пробы — стадия (где именно упало), время до отказа, код SOCKS и
+    // класс исключения (только simpleName, без message: в message бывают хост/порт).
+    var lastFailStage: String? = null,
+    var lastFailMs: Long = 0,
+    var lastFailAt: Long = 0,
+    var lastSocksRep: Int? = null,
+    var lastProbeError: String? = null
 ) {
     fun markProbe(rtt: Long) {
+        applyProbe(
+            rtt = rtt,
+            stage = if (rtt > 0) null else ProbeOutcome.STAGE_UNKNOWN,
+            failMs = 0L,
+            socksRep = null,
+            errorClass = null
+        )
+    }
+
+    /** T5-1: проба с классификацией стадии отказа; счётчики/смысл `lastProbeOk` не меняются. */
+    fun markProbeOutcome(outcome: ProbeOutcome) {
+        applyProbe(
+            rtt = outcome.rttMs,
+            stage = if (outcome.ok) null else outcome.stage,
+            failMs = outcome.failMs,
+            socksRep = outcome.socksRep,
+            errorClass = outcome.errorClass
+        )
+    }
+
+    private fun applyProbe(rtt: Long, stage: String?, failMs: Long, socksRep: Int?, errorClass: String?) {
         probeCount++
         lastProbeAt = System.currentTimeMillis()
         lastProbeOk = rtt > 0
+        if (rtt > 0) {
+            // Успех стирает прошлый отказ: иначе /status держал бы старую стадию у живой ноды.
+            lastFailStage = null
+            lastFailMs = 0L
+            lastFailAt = 0L
+            lastSocksRep = null
+            lastProbeError = null
+        } else {
+            lastFailStage = stage ?: ProbeOutcome.STAGE_UNKNOWN
+            lastFailMs = failMs
+            lastFailAt = System.currentTimeMillis()
+            lastSocksRep = socksRep
+            lastProbeError = errorClass
+        }
     }
 
     fun isAvailable(): Boolean {

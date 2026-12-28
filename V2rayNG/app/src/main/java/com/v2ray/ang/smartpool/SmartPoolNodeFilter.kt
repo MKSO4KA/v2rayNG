@@ -51,7 +51,28 @@ object SmartPoolNodeFilter {
         val path = profile.path?.trim().orEmpty()
         val hostHeader = profile.host?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val serviceName = profile.serviceName?.trim().orEmpty()
-        return "$proto://$host:$port#u=$user#k=$key#n=$network#p=$path#h=$hostHeader#s=$serviceName"
+        // T5-6: признак, отличающий ноду на том же адресе, тоже входит в ключ: иначе 11 нод среза
+        // (4,7 %) терялись как «дубли», различаясь `spx`/`extra`/`security`/`alpn`/`headerType`/`sid`.
+        // `obfsPassword` и `xhttpExtra` — только хэшем, в ключ открытым текстом их не кладём.
+        val security = profile.security?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val flow = profile.flow?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val alpn = profile.alpn?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val fp = profile.fingerPrint?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val obfs = profile.obfs?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val xhttpMode = (profile.xhttpMode ?: profile.mode)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val headerType = profile.headerType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val shortId = profile.shortId?.trim().orEmpty()
+        val spiderX = profile.spiderX?.trim().orEmpty()
+        return "$proto://$host:$port#u=$user#k=$key#n=$network#p=$path#h=$hostHeader#s=$serviceName" +
+                "#sec=$security#fl=$flow#al=$alpn#fp=$fp#ob=$obfs#obp=${hashPart(profile.obfsPassword)}" +
+                "#xm=$xhttpMode#ht=$headerType#sid=$shortId#spx=$spiderX#ex=${hashPart(profile.xhttpExtra)}"
+    }
+
+    /** Короткий необратимый отпечаток значения для ключа дедупа (пустое значение → пустая строка). */
+    private fun hashPart(value: String?): String {
+        val v = value?.trim().orEmpty()
+        if (v.isEmpty()) return ""
+        return Integer.toHexString(v.hashCode())
     }
 
     fun filterAndDeduplicate(nodes: List<ProfileItem>, filterRegex: String? = null): List<ProfileItem> {

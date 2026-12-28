@@ -132,15 +132,17 @@ object CoreOutboundProtocolBuilder {
 
     fun toOutboundHysteria2(profileItem: ProfileItem): OutboundBean? {
         val bean = CoreOutboundBuilder.createInitOutbound(EConfigType.HYSTERIA2) ?: return null
-        profileItem.network = NetworkType.HYSTERIA.type
-        profileItem.alpn = "h3"
+        // T5-4 (Q4): раньше здесь писались `network`/`alpn` прямо в ProfileItem — объект живёт в
+        // SmartNodeState.profile и в кэше профилей, поэтому объявленный в ссылке alpn затирался,
+        // а мутация переживала конвертацию. Теперь всё, что нужно транспорту/TLS, — в локальной копии.
+        val effective = profileItem.copy(network = NetworkType.HYSTERIA.type, alpn = "h3")
         bean.settings?.let {
-            it.address = CoreOutboundTlsBuilder.getServerAddress(profileItem)
-            it.port = profileItem.serverPort.orEmpty().toInt()
+            it.address = CoreOutboundTlsBuilder.getServerAddress(effective)
+            it.port = effective.serverPort.orEmpty().toInt()
             it.version = 2
         }
-        val sni = bean.streamSettings?.let { CoreOutboundTransportBuilder.populateTransportSettings(it, profileItem) }
-        bean.streamSettings?.let { CoreOutboundTlsBuilder.populateTlsSettings(it, profileItem, sni) }
+        val sni = bean.streamSettings?.let { CoreOutboundTransportBuilder.populateTransportSettings(it, effective) }
+        bean.streamSettings?.let { CoreOutboundTlsBuilder.populateTlsSettings(it, effective, sni) }
         return bean
     }
 }

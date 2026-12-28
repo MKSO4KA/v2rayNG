@@ -17,6 +17,8 @@ object SmartPoolConstants {
     const val PREF_NODE_HISTORY = "smartpool_nodes_history_v1"
     const val TEST_URL_GOOGLE = "https://generativelanguage.googleapis.com/v1beta/openai/models"
     const val TEST_URL_FALLBACK = "https://www.gstatic.com/generate_204"
+    // T5-7: резервная цель пробы — включается только когда пул не задал свой список customTestUrls.
+    const val TEST_URL_RESERVE = "https://cp.cloudflare.com/generate_204"
     const val BASELINE_TEST_URL = "https://1.1.1.1/cdn-cgi/trace"
 
     const val DEFAULT_PORT_LIMIT = 256

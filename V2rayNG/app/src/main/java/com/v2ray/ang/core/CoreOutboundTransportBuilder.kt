@@ -109,8 +109,24 @@ object CoreOutboundTransportBuilder {
                     quicParams.udpHop = StreamSettingsBean.FinalMaskBean.QuicParamsBean.UdpHopBean(ports = profileItem.portHopping, interval = interval)
                 }
                 val finalmask = StreamSettingsBean.FinalMaskBean(quicParams = quicParams)
-                if (profileItem.obfsPassword.isNotNullEmpty()) {
-                    finalmask.udp = listOf(StreamSettingsBean.FinalMaskBean.MaskBean(type = "salamander", settings = StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(password = profileItem.obfsPassword.orEmpty())))
+                if (profileItem.obfsPassword.isNotNullEmpty() && !profileItem.obfs.equals("none", ignoreCase = true)) {
+                    val isGecko = profileItem.isGeckoObfs()
+                    val packetSize = if (isGecko) {
+                        val min = profileItem.minPacketSize?.toIntOrNull() ?: 512
+                        val max = profileItem.maxPacketSize?.toIntOrNull() ?: 1200
+                        "$min-$max"
+                    } else {
+                        null
+                    }
+                    finalmask.udp = listOf(
+                        StreamSettingsBean.FinalMaskBean.MaskBean(
+                            type = "salamander",
+                            settings = StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(
+                                password = profileItem.obfsPassword.orEmpty(),
+                                packetSize = packetSize
+                            )
+                        )
+                    )
                 }
                 streamSettings.hysteriaSettings = hysteriaSetting
                 streamSettings.finalmask = finalmask
@@ -119,7 +135,7 @@ object CoreOutboundTransportBuilder {
         profileItem.finalMask?.let { mask ->
             val parsed = JsonUtil.parseString(mask)
             if (parsed != null) streamSettings.finalmask = parsed
-            else LogUtil.w("V2rayConfigManager", "Invalid finalMask JSON, keeping previously generated finalmask")
+            else LogUtil.w(AppConfig.TAG, "Invalid finalMask JSON, keeping previously generated finalmask")
         }
         return sni
     }

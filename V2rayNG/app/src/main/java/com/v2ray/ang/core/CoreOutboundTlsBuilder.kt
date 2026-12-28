@@ -15,9 +15,11 @@ object CoreOutboundTlsBuilder {
     fun populateTlsSettings(streamSettings: StreamSettingsBean, profileItem: ProfileItem, sniExt: String?) {
         val streamSecurity = profileItem.security.orEmpty()
         if (profileItem.insecure == true && profileItem.pinnedCA256.isNullOrEmpty()) {
-            com.v2ray.ang.smartpool.crash.SmartPoolLogRingBuffer.log(
+            val hotFixLine =
                 "[HotFix] Node '${profileItem.remarks}': disabled deprecated allowInsecure to prevent Xray rejection; standard CA verification enabled"
-            )
+            com.v2ray.ang.smartpool.crash.SmartPoolLogRingBuffer.log(hotFixLine)
+            // T8-9: та же строка (без адреса/ключа ноды) — в `GET /log`.
+            LogUtil.w(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, hotFixLine)
         }
         val allowInsecure = false
         val sni = if (profileItem.sni.isNullOrEmpty()) {

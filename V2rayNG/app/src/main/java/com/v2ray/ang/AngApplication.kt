@@ -9,6 +9,7 @@ import com.v2ray.ang.AppConfig.ANG_PACKAGE
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.smartpool.log.SmartPoolLogRing
 import com.v2ray.ang.ui.compose.ThemeManager
 
 class AngApplication : Application() {
@@ -34,6 +35,15 @@ class AngApplication : Application() {
      */
     override fun onCreate() {
         super.onCreate()
+
+        // T8-3 (отчёт 59): файловое кольцо текстового лога `GET /log` — в каждом процессе, до первого лога.
+        // До init и при сбое кольцо — no-op; init не бросает и не блокирует.
+        runCatching {
+            SmartPoolLogRing.init(
+                SmartPoolLogRing.defaultDir(filesDir),
+                pid = android.os.Process.myPid()
+            )
+        }
 
         MmkvManager.initialize(this)
 

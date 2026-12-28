@@ -2,6 +2,8 @@ package com.v2ray.ang.smartpool.crash
 
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.smartpool.SmartNodeHasher
+import com.v2ray.ang.smartpool.SmartPoolConstants
+import com.v2ray.ang.util.LogUtil
 import java.util.concurrent.ConcurrentHashMap
 
 object SmartPoolQuarantineManager {
@@ -18,6 +20,8 @@ object SmartPoolQuarantineManager {
         }
         val name = profile?.remarks?.takeIf { it.isNotBlank() } ?: "unnamed"
         SmartPoolLogRingBuffer.log("[Quarantine] Node '$name' ($tag) quarantined. Reason: $reason")
+        // T8-9: та же безопасная строка (только remarks/тег/причина, без конфига ноды) — в `GET /log`.
+        LogUtil.w(SmartPoolConstants.TAG, "[Quarantine] Node '$name' ($tag) quarantined. Reason: $reason")
     }
 
     fun isQuarantined(profile: ProfileItem?): Boolean {
@@ -42,5 +46,6 @@ object SmartPoolQuarantineManager {
         quarantinedTags.clear()
         quarantinedHashes.clear()
         SmartPoolLogRingBuffer.log("[Quarantine] Quarantine cleared")
+        LogUtil.i(SmartPoolConstants.TAG, "[Quarantine] Quarantine cleared")
     }
 }

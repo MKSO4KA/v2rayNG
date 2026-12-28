@@ -4,6 +4,7 @@ import android.util.Log
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.smartpool.log.SmartPoolLogRing
 import java.util.Locale
 
 object LogUtil {
@@ -58,9 +59,16 @@ object LogUtil {
     private fun log(priority: Int, tag: String, message: String, throwable: Throwable? = null) {
         if (!isEnabled(priority, tag)) return
 
+        // T8-2 (отчёт 59): tee в файловое кольцо `GET /log` — WARN+ любого тега и INFO тега SmartPool.
+        // Кольцо только кладёт запись в очередь (не блокирует, не бросает) и само через LogUtil не логирует.
+        if (SmartPoolLogRing.accepts(priority, tag)) {
+            runCatching { SmartPoolLogRing.record(priority, tag, message, throwable) }
+        }
+
         val logged = runCatching {
             when {
                 throwable == null -> Log.println(priority, tag, message)
+                priority >= Log.ASSERT -> Log.wtf(tag, message, throwable)
                 priority >= Log.ERROR -> Log.e(tag, message, throwable)
                 priority == Log.WARN -> Log.w(tag, message, throwable)
                 priority == Log.INFO -> Log.i(tag, message, throwable)
@@ -71,6 +79,7 @@ object LogUtil {
 
         if (!logged) {
             val lvl = when (priority) {
+                Log.ASSERT -> "A"
                 Log.ERROR -> "E"
                 Log.WARN -> "W"
                 Log.INFO -> "I"
@@ -91,8 +100,12 @@ object LogUtil {
     fun w(tag: String = AppConfig.TAG, message: String) = log(Log.WARN, tag, message)
     fun e(tag: String = AppConfig.TAG, message: String) = log(Log.ERROR, tag, message)
 
+    /** T8-8: критическое событие (`Log.ASSERT` → уровень `CRIT` в кольце `GET /log`). */
+    fun crit(tag: String = AppConfig.TAG, message: String) = log(Log.ASSERT, tag, message)
+
     fun d(tag: String = AppConfig.TAG, message: String, throwable: Throwable) = log(Log.DEBUG, tag, message, throwable)
     fun i(tag: String = AppConfig.TAG, message: String, throwable: Throwable) = log(Log.INFO, tag, message, throwable)
     fun w(tag: String = AppConfig.TAG, message: String, throwable: Throwable) = log(Log.WARN, tag, message, throwable)
     fun e(tag: String = AppConfig.TAG, message: String, throwable: Throwable) = log(Log.ERROR, tag, message, throwable)
+    fun crit(tag: String = AppConfig.TAG, message: String, throwable: Throwable) = log(Log.ASSERT, tag, message, throwable)
 }

@@ -1,25 +1,37 @@
 package com.v2ray.ang.smartpool
 
 import android.os.Debug
+import com.v2ray.ang.smartpool.log.SmartPoolLogRing
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
+import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class SmartPoolStatusServer(
     private val balancer: SmartPoolBalancer,
     private val recruiter: SmartPoolRecruiter?,
     private val port: Int = SmartPoolConstants.STATUS_PORT,
-    private val prober: SmartPoolProber? = null
+    private val prober: SmartPoolProber? = null,
+    /** T8-4/Q10: не более стольких одновременных `GET /log`, остальные получают 503 `log busy`. */
+    private val logConcurrencyLimit: Int = MAX_CONCURRENT_LOG
 ) {
+    companion object {
+        const val MAX_CONCURRENT_LOG = 2
+        private const val LOG_BUFFER_BYTES = 64 * 1024
+    }
+
     private val isRunning = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
+    private val activeLogRequests = AtomicInteger(0)
 
     /** Compact routing-pack summary for `/status`; `null` omits the field (no packs selected). */
     @Volatile
@@ -62,9 +74,13 @@ class SmartPoolStatusServer(
             val path = reqLine.split(" ").getOrNull(1)?.substringBefore('?')?.trimEnd('/')?.ifBlank { "/" }
 
             when {
+                // T8-4 (отчёт 59): текстовый лог файлового кольца — путь на том же порту 29998.
+                reqLine.startsWith("GET ") && path == "/log" -> respondLog(out, queryOf(reqLine))
                 // T4-4: разовый полный обмер пула (single-flight, 409 при уже идущем обмере).
                 reqLine.startsWith("GET ") && path == "/sweep" -> respondSweep(out)
-                reqLine.startsWith("GET /status") || reqLine.startsWith("GET / ") -> writeJson(out, 200, "OK", buildStatusJson())
+                // T8-5: аддитивный алиас `/stream` — тот же JSON, что `/status`; прежние пути не меняются.
+                reqLine.startsWith("GET /status") || reqLine.startsWith("GET / ") || path == "/stream" ->
+                    writeJson(out, 200, "OK", buildStatusJson())
                 else -> {
                     val notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     out.write(notFound.toByteArray(Charsets.US_ASCII))
@@ -87,6 +103,134 @@ class SmartPoolStatusServer(
         out.write(headers.toByteArray(Charsets.US_ASCII))
         out.write(body)
         out.flush()
+    }
+
+    /**
+     * T8-4/Q10: `GET /log` — текст кольца. Тело не собирается в память: без фильтра отдаём
+     * сегменты потоково (буфер 64 КБ) с точным `Content-Length`, с `?level=` — построчно и chunked.
+     * CORS-заголовок сюда не ставим: браузеру текстовый лог читать незачем.
+     */
+    private fun respondLog(out: OutputStream, query: String) {
+        if (!tryBeginLog()) {
+            writeText(out, 503, "Service Unavailable", "log busy\n")
+            return
+        }
+        try {
+            val tail = queryParam(query, "tail")?.trim()?.toIntOrNull()?.coerceIn(1, SmartPoolLogRing.MAX_TAIL_LINES)
+            val level = SmartPoolLogRing.parseLevelFilter(queryParam(query, "level"))
+            val stats = SmartPoolLogRing.stats()
+            val common = "Content-Type: text/plain; charset=utf-8\r\n" +
+                    "Cache-Control: no-store\r\n" +
+                    "X-Log-Segments: ${stats.segments}\r\n" +
+                    "X-Log-Bytes: ${stats.bytes}\r\n" +
+                    "X-Log-Dropped: ${stats.dropped}\r\n"
+
+            if (level == null) {
+                val length = SmartPoolLogRing.contentLength(tail)
+                val header = "HTTP/1.1 200 OK\r\n" + common +
+                        "Content-Length: $length\r\n" +
+                        "Connection: close\r\n\r\n"
+                out.write(header.toByteArray(Charsets.US_ASCII))
+                val buffered = BufferedOutputStream(out, LOG_BUFFER_BYTES)
+                if (tail != null) {
+                    SmartPoolLogRing.readTail(tail, null, buffered)
+                } else {
+                    SmartPoolLogRing.read(null, buffered)
+                }
+                buffered.flush()
+                out.flush()
+                return
+            }
+
+            // Фильтр по уровню: размер заранее неизвестен, поэтому chunked и без Content-Length.
+            val header = "HTTP/1.1 200 OK\r\n" + common +
+                    "Transfer-Encoding: chunked\r\n" +
+                    "Connection: close\r\n\r\n"
+            out.write(header.toByteArray(Charsets.US_ASCII))
+            val chunked = ChunkedOutputStream(out)
+            val buffered = BufferedOutputStream(chunked, LOG_BUFFER_BYTES)
+            if (tail != null) {
+                SmartPoolLogRing.readTail(tail, level, buffered)
+            } else {
+                SmartPoolLogRing.read(level, buffered)
+            }
+            buffered.flush()
+            chunked.finish()
+            out.flush()
+        } finally {
+            endLog()
+        }
+    }
+
+    /** T8-4/Q10: счётчик одновременных `/log` (юнит-тест проверяет его напрямую). */
+    internal fun tryBeginLog(): Boolean {
+        if (activeLogRequests.incrementAndGet() > logConcurrencyLimit) {
+            activeLogRequests.decrementAndGet()
+            return false
+        }
+        return true
+    }
+
+    internal fun endLog() {
+        activeLogRequests.decrementAndGet()
+    }
+
+    internal fun activeLogCount(): Int = activeLogRequests.get()
+
+    private fun writeText(out: OutputStream, code: Int, reason: String, text: String) {
+        val body = text.toByteArray(Charsets.UTF_8)
+        val headers = "HTTP/1.1 $code $reason\r\n" +
+                "Content-Type: text/plain; charset=utf-8\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "Content-Length: ${body.size}\r\n" +
+                "Connection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun queryOf(reqLine: String): String =
+        reqLine.split(" ").getOrNull(1)?.substringAfter('?', "") ?: ""
+
+    private fun queryParam(query: String, name: String): String? {
+        if (query.isEmpty()) return null
+        for (part in query.split('&')) {
+            val eq = part.indexOf('=')
+            val key = if (eq >= 0) part.substring(0, eq) else part
+            if (key == name) return if (eq >= 0) part.substring(eq + 1) else ""
+        }
+        return null
+    }
+
+    private class ChunkedOutputStream(private val target: OutputStream) : OutputStream() {
+        private var finished = false
+
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (len <= 0) return
+            target.write(Integer.toHexString(len).toByteArray(Charsets.US_ASCII))
+            target.write(CRLF)
+            target.write(b, off, len)
+            target.write(CRLF)
+        }
+
+        override fun flush() {
+            target.flush()
+        }
+
+        fun finish() {
+            if (finished) return
+            finished = true
+            target.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            target.flush()
+        }
+
+        private companion object {
+            val CRLF = "\r\n".toByteArray(Charsets.US_ASCII)
+        }
     }
 
     private fun respondSweep(out: java.io.OutputStream) {

@@ -100,8 +100,12 @@ object CoreOutboundProtocolBuilder {
         val bean = CoreOutboundBuilder.createInitOutbound(EConfigType.WIREGUARD)
         val rawAddresses = profileItem.localAddress?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null } ?: listOf(AppConfig.WIREGUARD_LOCAL_ADDRESS_V4)
         val addresses = if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) rawAddresses else rawAddresses.filter { !it.contains(":") }.ifEmpty { listOf(AppConfig.WIREGUARD_LOCAL_ADDRESS_V4) }
-        val rawDNS = profileItem.remoteDNS?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null } ?: listOf(AppConfig.WIREGUARD_LOCAL_REMOTE_DNS)
-        val remotes = if (rawDNS.size == 1 && rawDNS[0] == "local") rawDNS else if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) rawDNS else rawDNS.filter { !it.contains(":") }.ifEmpty { listOf(AppConfig.WIREGUARD_LOCAL_REMOTE_DNS) }
+        // WIREGUARD_LOCAL_REMOTE_DNS is one comma-separated string: the core splits it element by
+        // element, so a single element holding all addresses makes it panic on start.
+        val defaultDns = AppConfig.WIREGUARD_LOCAL_REMOTE_DNS.split(",").map { it.trim() }
+        val rawDNS = profileItem.remoteDNS?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null }
+            ?: defaultDns
+        val remotes = if (rawDNS.size == 1 && rawDNS[0] == "local") rawDNS else if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) rawDNS else rawDNS.filter { !it.contains(":") }.ifEmpty { defaultDns.filter { !it.contains(":") } }
 
         bean?.settings?.let { wireguard ->
             wireguard.secretKey = profileItem.secretKey

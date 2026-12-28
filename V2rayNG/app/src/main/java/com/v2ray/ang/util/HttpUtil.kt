@@ -5,6 +5,8 @@ import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.UrlContentRequest
 import okhttp3.Credentials
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -23,7 +25,7 @@ object HttpUtil {
         HttpDnsUtil.resolveHostToIP(host, ipv6Preferred)
 
     fun getUrlContent(request: UrlContentRequest): String? {
-        val url = request.url ?: return null
+        val url = request.url?.toHttpUrlOrNull() ?: return null
         val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
         val requestBuilder = Request.Builder()
             .url(url)
@@ -48,11 +50,14 @@ object HttpUtil {
 
     @Throws(IOException::class)
     fun getUrlContentWithUserAgent(request: UrlContentRequest): String {
-        var currentUrl = request.url
+        // The origin is computed once: headers and credentials of the subscription must never leak
+        // to a host the redirect lands on.
+        var currentUrl = request.url?.toHttpUrlOrNull() ?: throw IOException("Invalid request URL")
+        val originalUrl = currentUrl
+        val headersMap = JsonUtil.parseHeadersToMap(request.requestHeaders)
         var redirects = 0
         val maxRedirects = 3
         while (redirects++ < maxRedirects) {
-            if (currentUrl == null) continue
             val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
             val finalUserAgent = if (request.userAgent.isNullOrBlank()) "v2rayNG/${BuildConfig.VERSION_NAME}" else request.userAgent
             val requestBuilder = Request.Builder()
@@ -60,22 +65,28 @@ object HttpUtil {
                 .get()
                 .header("User-agent", finalUserAgent)
                 .header("Connection", "close")
-            applyEmbeddedBasicAuthHeader(currentUrl, requestBuilder)
-            val headersMap = JsonUtil.parseHeadersToMap(request.requestHeaders)
-            for ((key, value) in headersMap) {
-                LogUtil.d(AppConfig.TAG, "Adding custom header: $key = $value")
-                try {
-                    requestBuilder.header(key, value)
-                } catch (_: IllegalArgumentException) {}
-            }
-            if (request.httpPort != 0 && !request.proxyUsername.isNullOrBlank() && !request.proxyPassword.isNullOrBlank()) {
-                requestBuilder.header("Proxy-Authorization", Credentials.basic(request.proxyUsername, request.proxyPassword))
+            if (isSameOrigin(originalUrl, currentUrl)) {
+                applyEmbeddedBasicAuthHeader(currentUrl.toString(), requestBuilder)
+                for ((key, value) in headersMap) {
+                    LogUtil.d(AppConfig.TAG, "Adding custom header: $key")
+                    try {
+                        requestBuilder.header(key, value)
+                    } catch (_: IllegalArgumentException) {}
+                }
             }
             client.newCall(requestBuilder.build()).execute().use { response ->
                 when {
                     response.isRedirect -> {
-                        val location = response.header("Location") ?: throw IOException("Redirect location not found")
-                        currentUrl = resolveLocation(currentUrl, location) ?: throw IOException("Failed to resolve redirect location")
+                        val location = response.header("Location")
+                        if (location.isNullOrEmpty()) {
+                            throw IOException("Redirect location not found")
+                        }
+                        val nextUrl = resolveRedirectTarget(currentUrl, location)
+                            ?: throw IOException("Failed to resolve redirect location")
+                        if (isHttpsDowngrade(currentUrl, nextUrl)) {
+                            throw IOException("HTTPS to HTTP redirect is not allowed")
+                        }
+                        currentUrl = nextUrl
                         return@use
                     }
                     response.isSuccessful -> return response.body?.string() ?: ""
@@ -85,6 +96,17 @@ object HttpUtil {
         }
         throw IOException("Too many redirects")
     }
+
+    /** True when both URLs point to the same scheme, host and port. */
+    internal fun isSameOrigin(a: HttpUrl, b: HttpUrl): Boolean =
+        a.scheme == b.scheme && a.host == b.host && a.port == b.port
+
+    /** True when following the redirect would drop TLS. */
+    internal fun isHttpsDowngrade(from: HttpUrl, to: HttpUrl): Boolean = from.isHttps && !to.isHttps
+
+    /** Resolves a redirect `Location` against [base]; null when the result is not a valid http(s) URL. */
+    internal fun resolveRedirectTarget(base: HttpUrl, location: String): HttpUrl? =
+        resolveLocation(base.toString(), location)?.toHttpUrlOrNull()
 
     private fun applyEmbeddedBasicAuthHeader(rawUrl: String, requestBuilder: Request.Builder) {
         val parsed = runCatching { URL(rawUrl) }.getOrNull() ?: return

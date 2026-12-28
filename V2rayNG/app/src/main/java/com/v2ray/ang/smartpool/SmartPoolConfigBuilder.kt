@@ -42,12 +42,18 @@ object SmartPoolConfigBuilder {
         return CoreConfigContext(context = context, guid = guid, isCustom = true)
     }
 
+    /**
+     * T7: the Gist blacklist is applied in VPN mode only. In proxy-only mode (`Proxy only`, no
+     * tunnel) the pattern rule is skipped; the `block` outbound is added either way, because
+     * routing packs refer to it.
+     */
     fun buildMultiInboundConfig(
         context: Context?,
         rawNodes: List<ProfileItem>,
         maxPorts: Int = SmartPoolConstants.DEFAULT_PORT_LIMIT,
         routingPacks: List<RulesBean> = emptyList(),
-        blacklistPatterns: List<String> = GistSyncManager.getSavedBlacklistPatterns()
+        blacklistPatterns: List<String> = GistSyncManager.getSavedBlacklistPatterns(),
+        applyGistBlacklist: Boolean = SettingsManager.isVpnMode()
     ): V2rayConfig {
         val startedAtNs = System.nanoTime()
         val deduped = SmartPoolNodeFilter.filterAndDeduplicate(rawNodes)
@@ -83,14 +89,21 @@ object SmartPoolConfigBuilder {
             else blacklistDomains.add(it)
         }
         if (blacklistDomains.isNotEmpty() || blacklistIps.isNotEmpty()) {
-            v2rayConfig.routing.rules.add(
-                RulesBean(
-                    type = "field",
-                    outboundTag = AppConfig.TAG_BLOCKED,
-                    domain = if (blacklistDomains.isNotEmpty()) blacklistDomains else null,
-                    ip = if (blacklistIps.isNotEmpty()) blacklistIps else null
+            if (applyGistBlacklist) {
+                v2rayConfig.routing.rules.add(
+                    RulesBean(
+                        type = "field",
+                        outboundTag = AppConfig.TAG_BLOCKED,
+                        domain = if (blacklistDomains.isNotEmpty()) blacklistDomains else null,
+                        ip = if (blacklistIps.isNotEmpty()) blacklistIps else null
+                    )
                 )
-            )
+            } else {
+                LogUtil.i(
+                    SmartPoolConstants.TAG,
+                    "SmartPool: proxy-only mode — Gist blacklist skipped (patterns=${blacklistPatterns.size})"
+                )
+            }
         }
 
         validNodes.forEachIndexed { i, node ->

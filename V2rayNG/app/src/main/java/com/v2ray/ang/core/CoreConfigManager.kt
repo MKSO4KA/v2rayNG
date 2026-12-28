@@ -7,6 +7,8 @@ import com.v2ray.ang.dto.ConfigResult
 import com.v2ray.ang.dto.CoreConfigContext
 import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.smartpool.SmartPoolConstants
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -172,25 +174,33 @@ object CoreConfigManager {
         }
     }
 
+    /**
+     * T7: the Gist blacklist is applied in VPN mode only. In proxy-only mode (`Proxy only`, no
+     * tunnel) the pattern rule is skipped; the `block` outbound stays in the config either way,
+     * because routing packs refer to it.
+     */
     internal fun configureRouting(
         v2rayConfig: V2rayConfig,
-        blacklistPatterns: List<String> = com.v2ray.ang.smartpool.gist.GistSyncManager.getSavedBlacklistPatterns()
+        blacklistPatterns: List<String> = com.v2ray.ang.smartpool.gist.GistSyncManager.getSavedBlacklistPatterns(),
+        applyGistBlacklist: Boolean = SettingsManager.isVpnMode()
     ) {
         v2rayConfig.routing.domainStrategy = "AsIs"
-        if (blacklistPatterns.isNotEmpty()) {
-            val domains = ArrayList<String>()
-            val ips = ArrayList<String>()
-            blacklistPatterns.forEach {
-                if (it.startsWith("ip:") || it.startsWith("geoip:")) ips.add(it)
-                else domains.add(it)
+        val domains = ArrayList<String>()
+        val ips = ArrayList<String>()
+        blacklistPatterns.forEach {
+            if (it.startsWith("ip:") || it.startsWith("geoip:")) ips.add(it)
+            else domains.add(it)
+        }
+        if (!applyGistBlacklist) {
+            if (blacklistPatterns.isNotEmpty()) {
+                LogUtil.i(SmartPoolConstants.TAG, "SmartPool: proxy-only mode — Gist blacklist skipped (patterns=${blacklistPatterns.size})")
             }
-            if (domains.isNotEmpty() || ips.isNotEmpty()) {
-                v2rayConfig.routing.rules.add(0, V2rayConfig.RoutingBean.RulesBean(
-                    outboundTag = AppConfig.TAG_BLOCKED,
-                    domain = if (domains.isNotEmpty()) domains else null,
-                    ip = if (ips.isNotEmpty()) ips else null
-                ))
-            }
+        } else if (domains.isNotEmpty() || ips.isNotEmpty()) {
+            v2rayConfig.routing.rules.add(0, V2rayConfig.RoutingBean.RulesBean(
+                outboundTag = AppConfig.TAG_BLOCKED,
+                domain = if (domains.isNotEmpty()) domains else null,
+                ip = if (ips.isNotEmpty()) ips else null
+            ))
         }
         v2rayConfig.routing.rules.add(V2rayConfig.RoutingBean.RulesBean(outboundTag = AppConfig.TAG_DIRECT, ip = AppConfig.PRIVATE_IP_LIST))
         // Last, so the direct socks rule lands above the blacklist rule inserted at 0 above.

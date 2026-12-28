@@ -84,4 +84,64 @@ class SmartPoolConfigBuilderBlacklistTest {
         assertEquals(4, config.routing.rules.size, "2 nodes + private IP + direct socks 10807")
         assertTrue(config.routing.rules.none { it.outboundTag == AppConfig.TAG_BLOCKED })
     }
+
+    // T7: proxy-only mode (no tunnel) skips the Gist blacklist rule, VPN mode keeps it.
+
+    @Test
+    fun proxyOnlySkipsBlacklistRuleInPoolConfig() {
+        val config = SmartPoolConfigBuilder.buildMultiInboundConfig(
+            null, nodes(2), maxPorts = 2, blacklistPatterns = patterns, applyGistBlacklist = false
+        )
+
+        val rules = config.routing.rules
+        assertEquals(4, rules.size, "2 nodes + private IP + direct socks 10807, no blacklist rule")
+        assertTrue(rules.none { it.outboundTag == AppConfig.TAG_BLOCKED }, "proxy-only must not carry the blacklist rule")
+        assertEquals(listOf(AppConfig.TAG_SOCKS_DIRECT), rules[0].inboundTag, "socks-10807 stays at index 0")
+        assertTrue(rules[1].inboundTag?.firstOrNull()?.startsWith(SmartPoolConstants.TAG_IN_PREFIX) == true)
+        assertTrue(rules.last().ip?.containsAll(AppConfig.PRIVATE_IP_LIST) == true)
+
+        // the block outbound itself is kept: routing packs of T3 refer to it
+        assertEquals(5, config.outbounds.size, "2 nodes + direct + block + direct-original")
+        assertNotNull(config.outbounds.firstOrNull { it.tag == AppConfig.TAG_BLOCKED })
+        val json = JsonUtil.toJsonPretty(config)!!
+        assertTrue(!json.contains("domain:rezvorck.github.io"), json)
+    }
+
+    @Test
+    fun proxyOnlyKeepsRoutingPacksAndBlockOutbound() {
+        val packs = listOf(
+            com.v2ray.ang.dto.V2rayConfig.RoutingBean.RulesBean(
+                type = "field",
+                outboundTag = AppConfig.TAG_BLOCKED,
+                domain = listOf("domain:ads.example")
+            )
+        )
+        val config = SmartPoolConfigBuilder.buildMultiInboundConfig(
+            null, nodes(2), maxPorts = 2, routingPacks = packs,
+            blacklistPatterns = patterns, applyGistBlacklist = false
+        )
+
+        val rules = config.routing.rules
+        assertEquals(5, rules.size, "2 nodes + 1 pack + private IP + direct socks 10807")
+        assertNotNull(rules.firstOrNull { it.outboundTag == AppConfig.TAG_BLOCKED && it.domain == listOf("domain:ads.example") })
+        assertTrue(rules[1].domain.isNullOrEmpty(), "no Gist blacklist rule at index 1 in proxy-only")
+        assertEquals(listOf(AppConfig.TAG_SOCKS_DIRECT), rules[0].inboundTag)
+
+        val block = config.outbounds.first { it.tag == AppConfig.TAG_BLOCKED }
+        assertEquals("freedom", block.protocol)
+        assertEquals("block", block.settings?.firewall?.firstOrNull()?.action)
+        assertEquals("http", block.settings?.firewall?.firstOrNull()?.reply?.type)
+    }
+
+    @Test
+    fun defaultAppliesBlacklistWhenCalledWithoutFlag() {
+        // without MMKV the settings mode reads as VPN, so the flag defaults to "apply"
+        val config = SmartPoolConfigBuilder.buildMultiInboundConfig(
+            null, nodes(2), maxPorts = 2, blacklistPatterns = patterns
+        )
+
+        assertEquals(5, config.routing.rules.size, "2 nodes + blacklist + private IP + direct socks 10807")
+        assertEquals(AppConfig.TAG_BLOCKED, config.routing.rules[1].outboundTag)
+        assertEquals(patterns, config.routing.rules[1].domain)
+    }
 }

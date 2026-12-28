@@ -48,7 +48,12 @@ object SmartSubFetcher {
         return parseNodesFromPayload(content)
     }
 
-    fun parseNodesFromPayload(content: String): List<ProfileItem> {
+    /**
+     * Разбирает payload подписки (несколько кандидатов: как есть и base64-декодированный).
+     * D1: телеметрия пишется одной строкой на разобранный кандидат (или на первый кандидат,
+     * если не разобралось ничего); [logTelemetry] = false — когда строку уже пишет вызывающий.
+     */
+    fun parseNodesFromPayload(content: String, logTelemetry: Boolean = true): List<ProfileItem> {
         if (content.isBlank()) return emptyList()
 
         val decoded = Utils.decode(content)
@@ -57,36 +62,42 @@ object SmartSubFetcher {
             decoded.takeIf { it.isNotBlank() }
         ).distinct()
 
+        var firstCounters: SubParseTelemetry.Counters? = null
         for (payload in candidatePayloads) {
-            val nodes = parseNodesFromText(payload)
-            if (nodes.isNotEmpty()) {
-                return SmartPoolNodeFilter.filterAndDeduplicate(nodes)
+            val parsed = parseNodesFromText(payload)
+            if (firstCounters == null) firstCounters = parsed.counters
+            if (parsed.nodes.isNotEmpty()) {
+                if (logTelemetry) parsed.counters?.let { SubParseTelemetry.log(it) }
+                return SmartPoolNodeFilter.filterAndDeduplicate(parsed.nodes)
             }
         }
+        if (logTelemetry) firstCounters?.let { SubParseTelemetry.log(it) }
         return emptyList()
     }
 
-    private fun parseNodesFromText(rawText: String): List<ProfileItem> {
+    /** Результат разбора одного текста: профили и счётчики (`null` — JSON-ветка, она логирует своё). */
+    private data class TextParseResult(
+        val nodes: List<ProfileItem>,
+        val counters: SubParseTelemetry.Counters?
+    )
+
+    private fun parseNodesFromText(rawText: String): TextParseResult {
         val trimmed = rawText.trim()
-        if (trimmed.isBlank()) return emptyList()
+        if (trimmed.isBlank()) return TextParseResult(emptyList(), SubParseTelemetry.Counters())
 
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             val jsonNodes = parseJsonOutbounds(trimmed)
             if (jsonNodes.isNotEmpty()) {
                 LogUtil.i(SmartPoolConstants.TAG, "📋 [Sub] json outbounds parsed=${jsonNodes.size}")
-                return jsonNodes
+                return TextParseResult(jsonNodes, null)
             }
         }
 
         val result = mutableListOf<ProfileItem>()
-        val lines = rawText.lines()
-        var uriCount = 0
-        val schemes = linkedMapOf<String, Int>()
-        for (line in lines) {
+        val telemetry = SubParseTelemetry.Builder()
+        for (line in rawText.lines()) {
             val t = line.trim()
-            if (t.isBlank() || t.startsWith("#")) continue
-            val scheme = schemeOf(t) ?: continue
-            uriCount++
+            val scheme = telemetry.acceptLine(t) ?: continue
             // Одна битая строка не должна обнулять всю подписку: разбираем построчно и логируем сбой.
             val parsed = runCatching {
                 when (scheme) {
@@ -104,26 +115,10 @@ object SmartSubFetcher {
             }.getOrNull()
             if (parsed != null) {
                 result.add(parsed)
-                schemes[scheme] = (schemes[scheme] ?: 0) + 1
+                telemetry.acceptParsed(scheme)
             }
         }
-        val failedCount = uriCount - result.size
-        LogUtil.i(
-            SmartPoolConstants.TAG,
-            "📋 [Sub] lines=${lines.size} uri=$uriCount parsed=${result.size} failed=$failedCount schemes=${schemes.entries.joinToString(",") { "${it.key}:${it.value}" }}"
-        )
-        return result
-    }
-
-    private fun schemeOf(t: String): String? = when {
-        t.startsWith("vless://", ignoreCase = true) -> "vless"
-        t.startsWith("vmess://", ignoreCase = true) -> "vmess"
-        t.startsWith("trojan://", ignoreCase = true) -> "trojan"
-        t.startsWith("ss://", ignoreCase = true) -> "ss"
-        t.startsWith("hysteria2://", ignoreCase = true) || t.startsWith("hy2://", ignoreCase = true) -> "hysteria2"
-        t.startsWith("wireguard://", ignoreCase = true) -> "wireguard"
-        t.startsWith("socks://", ignoreCase = true) -> "socks"
-        else -> null
+        return TextParseResult(result, telemetry.build())
     }
 
     private fun parseJsonOutbounds(jsonStr: String): List<ProfileItem> {

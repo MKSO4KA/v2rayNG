@@ -15,9 +15,12 @@ import com.v2ray.ang.fmt.V2rayNFmt
 import com.v2ray.ang.fmt.VlessFmt
 import com.v2ray.ang.fmt.VmessFmt
 import com.v2ray.ang.fmt.WireguardFmt
+import com.v2ray.ang.smartpool.SmartPoolConstants
+import com.v2ray.ang.smartpool.SubParseTelemetry
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
+import java.util.Locale
 
 object AngConfigBatchImporter {
     data class ParsedProfile(val profile: ProfileItem, val rawConfig: String? = null)
@@ -37,18 +40,51 @@ object AngConfigBatchImporter {
         )
     }
 
-    fun parseBatchConfig(servers: String?, subid: String, append: Boolean): Int {
+    fun parseBatchConfig(servers: String?, subid: String, append: Boolean, logTelemetry: Boolean = true): Int {
         if (servers == null) return 0
         val subItem = MmkvManager.decodeSubscription(subid)
+        val (allConfigs, telemetry) = parseBatchLines(servers.lines().distinct().reversed(), subid) { line ->
+            parseConfig(line, subid, subItem)
+        }
+        if (allConfigs.isNotEmpty()) commitProfiles(allConfigs.map(::ParsedProfile), subid, append)
+        // D1: телеметрия парсера на штатном пути обновления подписки (одна строка, без адресов/UUID).
+        if (logTelemetry && telemetry.uri > 0) SubParseTelemetry.log(telemetry)
+        return allConfigs.size
+    }
+
+    /**
+     * D1: разбор строк подписки со счётчиками телеметрии. Чистая функция (без MMKV и сети):
+     * `v2rayn://`-строки уходят в [V2rayNFmt.parse], остальные — в [parseLine].
+     * Порядок результата прежний: сначала профили `V2rayNFmt`, затем разобранные строки.
+     */
+    fun parseBatchLines(
+        lines: List<String>,
+        subid: String,
+        parseLine: (String) -> ProfileItem?
+    ): Pair<List<ProfileItem>, SubParseTelemetry.Counters> {
         val configs = mutableListOf<ProfileItem>()
         val v2raynLines = mutableListOf<String>()
-        servers.lines().distinct().reversed().forEach { line ->
-            if (line.startsWith(AppConfig.V2RAYNFMTS, ignoreCase = true)) v2raynLines.add(line)
-            else parseConfig(line, subid, subItem)?.let { configs.add(it) }
+        val telemetry = SubParseTelemetry.Builder()
+        lines.forEach { line ->
+            val isV2rayn = line.startsWith(AppConfig.V2RAYNFMTS, ignoreCase = true)
+            val scheme = telemetry.acceptLine(line, if (isV2rayn) "v2rayn" else null)
+            if (isV2rayn) {
+                v2raynLines.add(line)
+            } else {
+                // D1: исключение в разборе одной строки не роняет и не теряет молча всю подписку.
+                val parsed = runCatching { parseLine(line) }
+                    .onFailure { e ->
+                        LogUtil.w(SmartPoolConstants.TAG, "📋 [Sub] parse error ${e.javaClass.simpleName} on ${scheme ?: "line"} line")
+                    }.getOrNull()
+                if (parsed != null) {
+                    configs.add(parsed)
+                    telemetry.acceptParsed(scheme ?: parsed.configType.name.lowercase(Locale.ROOT))
+                }
+            }
         }
-        val allConfigs = V2rayNFmt.parse(v2raynLines, subid) + configs
-        if (allConfigs.isNotEmpty()) commitProfiles(allConfigs.map(::ParsedProfile), subid, append)
-        return allConfigs.size
+        val v2raynProfiles = V2rayNFmt.parse(v2raynLines, subid)
+        telemetry.acceptParsed("v2rayn", v2raynProfiles.size)
+        return Pair(v2raynProfiles + configs, telemetry.build())
     }
 
     fun commitProfiles(configs: List<ParsedProfile>, subid: String, append: Boolean) {
@@ -62,9 +98,9 @@ object AngConfigBatchImporter {
         MmkvManager.saveServerProfiles(keyToProfile, rawConfigs, subid, append)
     }
 
-    fun parseCustomConfigServer(server: String?, subid: String, append: Boolean): Int {
+    fun parseCustomConfigServer(server: String?, subid: String, append: Boolean, logTelemetry: Boolean = true): Int {
         if (server == null) return 0
-        val smartNodes = com.v2ray.ang.smartpool.SmartSubFetcher.parseNodesFromPayload(server)
+        val smartNodes = com.v2ray.ang.smartpool.SmartSubFetcher.parseNodesFromPayload(server, logTelemetry)
         if (smartNodes.isNotEmpty()) {
             val subItem = MmkvManager.decodeSubscription(subid)
             val filteredNodes = if (subItem?.filter.isNotNullEmpty()) {

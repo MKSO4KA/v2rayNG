@@ -135,7 +135,9 @@ object AngSubscriptionUpdater {
                 count = smartNodes.size
             }
         }
-        if (count <= 0) count = AngConfigBatchImporter.parseCustomConfigServer(server, subid, append)
+        // D1: строку телеметрии этого payload уже написал вызов parseNodesFromPayload выше —
+        // parseCustomConfigServer зовёт его повторно, поэтому без второй такой же строки.
+        if (count <= 0) count = AngConfigBatchImporter.parseCustomConfigServer(server, subid, append, logTelemetry = false)
         return count
     }
 

@@ -42,10 +42,17 @@ class SmartPoolProber(
         // Окно 59 минут (по 30 сек запаса с обеих сторон часа для стабилизации)
         const val TARGET_COLD_SWEEP_MS = 59 * 60 * 1000L
         // T4-4/T4-5: параметры полного обмера (ручной `/sweep` и однократный initial sweep).
-        const val SWEEP_TIMEOUT_MS = 2000L
-        const val SWEEP_CONCURRENCY = 8
-        const val INITIAL_SWEEP_TIMEOUT_MS = 1500L
-        const val INITIAL_SWEEP_CONCURRENCY = 8
+        const val SWEEP_TIMEOUT_MS = 3000L
+        const val SWEEP_CONCURRENCY = 12
+        const val INITIAL_SWEEP_TIMEOUT_MS = 2500L
+        const val INITIAL_SWEEP_CONCURRENCY = 12
+
+        /**
+         * D3: остаток бюджета пробы на момент [now]; `<= 0` — время пробы вышло.
+         * Один дедлайн на всю пробу вместо отдельного таймаута на каждую блокирующую операцию.
+         */
+        fun remainingMs(deadline: Long, now: Long): Int =
+            (deadline - now).coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 
         fun calculateAdaptiveBatchSize(coldCount: Int, intervalMs: Long, targetSweepMs: Long = TARGET_COLD_SWEEP_MS): Int {
             if (coldCount <= 0) return 0
@@ -325,6 +332,8 @@ class SmartPoolProber(
             return probeSingleUrl(candidateUrls[0], localPort, safeTimeout, authUser, authPass)
         }
 
+        // D3: несколько тестовых URL идут параллельно, но общий бюджет пробы всё равно один safeTimeout.
+        val deadline = System.currentTimeMillis() + safeTimeout
         val executor = java.util.concurrent.Executors.newFixedThreadPool(candidateUrls.size.coerceAtMost(4))
         val completion = java.util.concurrent.ExecutorCompletionService<Long>(executor)
         try {
@@ -335,7 +344,9 @@ class SmartPoolProber(
             }
             var received = 0
             while (received < candidateUrls.size) {
-                val future = completion.poll(safeTimeout.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+                val remaining = remainingMs(deadline, System.currentTimeMillis())
+                if (remaining <= 0) break
+                val future = completion.poll(remaining.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
                 received++
                 val res = runCatching { future.get() }.getOrDefault(-1L)
                 if (res > 0) {
@@ -350,6 +361,10 @@ class SmartPoolProber(
 
     private fun probeSingleUrl(probeUrl: String, localPort: Int, safeTimeout: Int, authUser: String, authPass: String): Long {
         val start = System.currentTimeMillis()
+        // D3: дедлайн на всю пробу. Раньше safeTimeout ставился один раз, а блокирующих чтений
+        // в пробе несколько (приветствие SOCKS, ответ на auth, ответ на CONNECT, TLS handshake,
+        // readLine ответа) — каждое могло съесть свой safeTimeout, и проба длилась ~6–8 × лимита.
+        val deadline = start + safeTimeout
         return runCatching {
             val urlObj = URL(probeUrl)
             val isHttps = urlObj.protocol.equals("https", ignoreCase = true)
@@ -357,12 +372,22 @@ class SmartPoolProber(
             val targetPort = if (urlObj.port > 0) urlObj.port else if (isHttps) 443 else 80
 
             java.net.Socket().use { s ->
-                s.connect(InetSocketAddress("127.0.0.1", localPort), safeTimeout)
-                s.soTimeout = safeTimeout
+                val connectTimeout = remainingMs(deadline, System.currentTimeMillis())
+                if (connectTimeout <= 0) return@runCatching -1L
+                s.connect(InetSocketAddress("127.0.0.1", localPort), connectTimeout)
                 s.tcpNoDelay = true
+                // D3: перед каждой блокирующей операцией сокет получает только остаток бюджета пробы.
+                fun arm(sslSock: javax.net.ssl.SSLSocket? = null): Boolean {
+                    val remaining = remainingMs(deadline, System.currentTimeMillis())
+                    if (remaining <= 0) return false
+                    s.soTimeout = remaining
+                    sslSock?.soTimeout = remaining
+                    return true
+                }
                 val cin = java.io.DataInputStream(s.getInputStream())
                 val cout = s.getOutputStream()
 
+                if (!arm()) return@runCatching -1L
                 cout.write(byteArrayOf(0x05, 0x01, 0x02))
                 cout.flush()
                 val gResp = ByteArray(2)
@@ -377,6 +402,7 @@ class SmartPoolProber(
                 System.arraycopy(uBytes, 0, aBuf, 2, uBytes.size)
                 aBuf[2 + uBytes.size] = pBytes.size.toByte()
                 System.arraycopy(pBytes, 0, aBuf, 3 + uBytes.size, pBytes.size)
+                if (!arm()) return@runCatching -1L
                 cout.write(aBuf)
                 cout.flush()
                 val aResp = ByteArray(2)
@@ -390,6 +416,7 @@ class SmartPoolProber(
                 System.arraycopy(hostBytes, 0, reqBuf, 5, hostBytes.size)
                 reqBuf[reqBuf.size - 2] = (targetPort shr 8).toByte()
                 reqBuf[reqBuf.size - 1] = (targetPort and 0xFF).toByte()
+                if (!arm()) return@runCatching -1L
                 cout.write(reqBuf)
                 cout.flush()
 
@@ -398,15 +425,19 @@ class SmartPoolProber(
                 if (connResp[1] != 0x00.toByte()) return@runCatching -1L
                 val atyp = connResp[3].toInt() and 0xFF
                 val skipLen = when (atyp) { 0x01 -> 4; 0x04 -> 16; 0x03 -> cin.readByte().toInt() and 0xFF; else -> 4 }
+                if (!arm()) return@runCatching -1L
                 cin.skipBytes(skipLen + 2)
 
                 val transportSocket = if (isHttps) {
+                    if (!arm()) return@runCatching -1L
                     val sslFactory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
                     val sslSock = sslFactory.createSocket(s, targetHost, targetPort, true) as javax.net.ssl.SSLSocket
+                    if (!arm(sslSock)) return@runCatching -1L
                     sslSock.startHandshake()
                     sslSock
                 } else s
 
+                if (!arm(transportSocket as? javax.net.ssl.SSLSocket)) return@runCatching -1L
                 val writer = java.io.OutputStreamWriter(transportSocket.getOutputStream(), Charsets.US_ASCII)
                 val reader = java.io.BufferedReader(java.io.InputStreamReader(transportSocket.getInputStream(), Charsets.US_ASCII))
                 val path = if (urlObj.file.isNullOrBlank()) "/" else urlObj.file

@@ -2,6 +2,7 @@ package com.v2ray.ang.smartpool
 
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.fmt.VlessFmt
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -72,26 +73,57 @@ object SmartSubFetcher {
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             val jsonNodes = parseJsonOutbounds(trimmed)
             if (jsonNodes.isNotEmpty()) {
+                LogUtil.i(SmartPoolConstants.TAG, "📋 [Sub] json outbounds parsed=${jsonNodes.size}")
                 return jsonNodes
             }
         }
 
         val result = mutableListOf<ProfileItem>()
         val lines = rawText.lines()
+        var uriCount = 0
+        val schemes = linkedMapOf<String, Int>()
         for (line in lines) {
             val t = line.trim()
             if (t.isBlank() || t.startsWith("#")) continue
-            when {
-                t.startsWith("vless://", ignoreCase = true) -> com.v2ray.ang.fmt.VlessFmt.parse(t)?.let { result.add(it) }
-                t.startsWith("vmess://", ignoreCase = true) -> com.v2ray.ang.fmt.VmessFmt.parse(t)?.let { result.add(it) }
-                t.startsWith("trojan://", ignoreCase = true) -> com.v2ray.ang.fmt.TrojanFmt.parse(t)?.let { result.add(it) }
-                t.startsWith("ss://", ignoreCase = true) -> com.v2ray.ang.fmt.ShadowsocksFmt.parse(t)?.let { result.add(it) }
-                t.startsWith("hysteria2://", ignoreCase = true) || t.startsWith("hy2://", ignoreCase = true) -> com.v2ray.ang.fmt.Hysteria2Fmt.parse(t)?.let { result.add(it) }
-                t.startsWith("wireguard://", ignoreCase = true) -> com.v2ray.ang.fmt.WireguardFmt.parse(t)?.let { result.add(it) }
-                t.startsWith("socks://", ignoreCase = true) -> com.v2ray.ang.fmt.SocksFmt.parse(t)?.let { result.add(it) }
+            val scheme = schemeOf(t) ?: continue
+            uriCount++
+            // Одна битая строка не должна обнулять всю подписку: разбираем построчно и логируем сбой.
+            val parsed = runCatching {
+                when (scheme) {
+                    "vless" -> com.v2ray.ang.fmt.VlessFmt.parse(t)
+                    "vmess" -> com.v2ray.ang.fmt.VmessFmt.parse(t)
+                    "trojan" -> com.v2ray.ang.fmt.TrojanFmt.parse(t)
+                    "ss" -> com.v2ray.ang.fmt.ShadowsocksFmt.parse(t)
+                    "hysteria2" -> com.v2ray.ang.fmt.Hysteria2Fmt.parse(t)
+                    "wireguard" -> com.v2ray.ang.fmt.WireguardFmt.parse(t)
+                    "socks" -> com.v2ray.ang.fmt.SocksFmt.parse(t)
+                    else -> null
+                }
+            }.onFailure { e ->
+                LogUtil.w(SmartPoolConstants.TAG, "📋 [Sub] parse error ${e.javaClass.simpleName} on $scheme line")
+            }.getOrNull()
+            if (parsed != null) {
+                result.add(parsed)
+                schemes[scheme] = (schemes[scheme] ?: 0) + 1
             }
         }
+        val failedCount = uriCount - result.size
+        LogUtil.i(
+            SmartPoolConstants.TAG,
+            "📋 [Sub] lines=${lines.size} uri=$uriCount parsed=${result.size} failed=$failedCount schemes=${schemes.entries.joinToString(",") { "${it.key}:${it.value}" }}"
+        )
         return result
+    }
+
+    private fun schemeOf(t: String): String? = when {
+        t.startsWith("vless://", ignoreCase = true) -> "vless"
+        t.startsWith("vmess://", ignoreCase = true) -> "vmess"
+        t.startsWith("trojan://", ignoreCase = true) -> "trojan"
+        t.startsWith("ss://", ignoreCase = true) -> "ss"
+        t.startsWith("hysteria2://", ignoreCase = true) || t.startsWith("hy2://", ignoreCase = true) -> "hysteria2"
+        t.startsWith("wireguard://", ignoreCase = true) -> "wireguard"
+        t.startsWith("socks://", ignoreCase = true) -> "socks"
+        else -> null
     }
 
     private fun parseJsonOutbounds(jsonStr: String): List<ProfileItem> {

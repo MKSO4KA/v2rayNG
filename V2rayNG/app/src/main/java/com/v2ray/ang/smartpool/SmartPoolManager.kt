@@ -182,7 +182,8 @@ object SmartPoolManager {
 
     fun onCoreStarted() {
         recruiter?.start()
-        prober?.start()
+        // T4-5: после старта ядра — однократный полный обмер пула (в фоне, один раз на сессию).
+        prober?.start(initialSweep = true)
         autoUpdater?.start()
         statusServer?.start()
     }
@@ -249,7 +250,7 @@ object SmartPoolManager {
         bal.onDeficitDetected = { isCrit -> rec.notifyDeficit(isCrit) }
         recruiter = rec
 
-        val sServer = SmartPoolStatusServer(bal, rec)
+        val sServer = SmartPoolStatusServer(bal, rec, prober = prb)
         sServer.routingSummary = SmartPoolRoutingPlan.statusSummary(profile.smartPoolRoutingPackIds)
         statusServer = sServer
 

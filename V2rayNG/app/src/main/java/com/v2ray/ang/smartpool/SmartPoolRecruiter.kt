@@ -122,16 +122,20 @@ class SmartPoolRecruiter(
                         if (node.localPort in hotPorts) return@launch
 
                         val rtt = probeFunc(node.localPort, cutoffMs)
+                        node.markProbe(rtt)
                         if (rtt > 0) {
+                            // T4-2: живую ноду фиксируем ДО проверки cutoff — иначе медленная живая нода
+                            // навсегда остаётся «-1» и не попадает в «известную задержку».
+                            node.latencyMs = rtt
+                            node.failCount = 0
+                            node.lastSuccessTime = System.currentTimeMillis()
+                            SmartPoolStorage.recordSuccess(node.hash, rtt)
+
                             val worstStandby = balancer.getWorstStandbyRTT()
                             val isStandbyDeficit = balancer.getStandbyCount() < SmartPoolConstants.STANDBY_CAPACITY
                             val maxAllowedRTT = if (isStandbyDeficit) worstStandby else (worstStandby - toleranceMs.toLong())
                             if (worstStandby > 0 && rtt > maxAllowedRTT) return@launch
 
-                            node.latencyMs = rtt
-                            node.failCount = 0
-                            node.lastSuccessTime = System.currentTimeMillis()
-                            SmartPoolStorage.recordSuccess(node.hash, rtt)
                             respondedCount++
 
                             val currentLeader = balancer.getCurrentLeader()

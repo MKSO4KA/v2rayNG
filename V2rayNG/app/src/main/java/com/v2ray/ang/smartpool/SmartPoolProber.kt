@@ -8,10 +8,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Locale
 import kotlin.math.ceil
 
 class SmartPoolProber(
@@ -37,6 +41,11 @@ class SmartPoolProber(
     companion object {
         // Окно 59 минут (по 30 сек запаса с обеих сторон часа для стабилизации)
         const val TARGET_COLD_SWEEP_MS = 59 * 60 * 1000L
+        // T4-4/T4-5: параметры полного обмера (ручной `/sweep` и однократный initial sweep).
+        const val SWEEP_TIMEOUT_MS = 2000L
+        const val SWEEP_CONCURRENCY = 8
+        const val INITIAL_SWEEP_TIMEOUT_MS = 1500L
+        const val INITIAL_SWEEP_CONCURRENCY = 8
 
         fun calculateAdaptiveBatchSize(coldCount: Int, intervalMs: Long, targetSweepMs: Long = TARGET_COLD_SWEEP_MS): Int {
             if (coldCount <= 0) return 0
@@ -49,8 +58,10 @@ class SmartPoolProber(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
     private val coldSweepIndex = AtomicInteger(0)
+    private val sweepInFlight = AtomicBoolean(false)
+    private val initialSweepDone = AtomicBoolean(false)
 
-    fun start() {
+    fun start(initialSweep: Boolean = false) {
         if (running) return
         running = true
         LogUtil.i(SmartPoolConstants.TAG, "SmartPool: prober started (interval: ${probeIntervalMs / 1000}s, tolerance: ${toleranceMs}ms)")
@@ -58,6 +69,10 @@ class SmartPoolProber(
             probeDirectBaseline()
             fastArrivalRace()
             probeActiveRing()
+            if (initialSweep) {
+                // T4-5: однократный полный обмер после старта пула, в фоне, ring-цикл не задерживается.
+                scope.launch { runInitialSweepOnce() }
+            }
             probeLoop()
         }
     }
@@ -71,6 +86,7 @@ class SmartPoolProber(
             candidates.forEach { target ->
                 launch {
                     val rtt = doProbe(target.localPort, 1500L)
+                    target.markProbe(rtt)
                     if (rtt > 0) {
                         target.latencyMs = rtt
                         target.failCount = 0
@@ -164,6 +180,7 @@ class SmartPoolProber(
             for (node in candidateRing) {
                 launch {
                     val rtt = doProbe(node.localPort)
+                    node.markProbe(rtt)
                     node.latencyMs = rtt
                     if (rtt > 0) {
                         node.failCount = 0
@@ -187,6 +204,79 @@ class SmartPoolProber(
         scope.launch { probeActiveRing() }
     }
 
+    fun isSweepInFlight(): Boolean = sweepInFlight.get()
+
+    /**
+     * T4-4: полный обмер всех нод пула через ядро (127.0.0.1:3000X).
+     *
+     * Ничего не меняет в политике лидера/стендби/ринга: только `markProbe`, а при успехе — `latencyMs`,
+     * `failCount`, `lastSuccessTime` и история. При неудачной пробе прежняя `latencyMs` сохраняется,
+     * чтобы обмер не «обнулял» живую ноду и не ломал стендби (см. отчёт 34, §5).
+     * Single-flight: повторный вызов во время работы возвращает результат с `busy = true`.
+     */
+    suspend fun fullSweep(timeoutMs: Long = SWEEP_TIMEOUT_MS, concurrency: Int = SWEEP_CONCURRENCY): SweepResult {
+        if (!sweepInFlight.compareAndSet(false, true)) {
+            return SweepResult(busy = true)
+        }
+        val start = System.currentTimeMillis()
+        try {
+            val nodes = balancer.listAll()
+            if (nodes.isEmpty()) {
+                return SweepResult(elapsedMs = System.currentTimeMillis() - start)
+            }
+            val semaphore = Semaphore(concurrency.coerceIn(1, 32))
+            coroutineScope {
+                nodes.forEach { node ->
+                    launch {
+                        semaphore.withPermit {
+                            val rtt = runCatching { doProbe(node.localPort, timeoutMs) }.getOrDefault(-1L)
+                            node.markProbe(rtt)
+                            if (rtt > 0) {
+                                node.latencyMs = rtt
+                                node.failCount = 0
+                                node.lastSuccessTime = System.currentTimeMillis()
+                                SmartPoolStorage.recordSuccess(node.hash, rtt)
+                            }
+                        }
+                    }
+                }
+            }
+            val alive = nodes.count { it.probeCount > 0 && it.lastProbeOk }
+            val dead = nodes.count { it.probeCount > 0 && !it.lastProbeOk }
+            val unprobed = nodes.count { it.probeCount == 0 }
+            val result = SweepResult(
+                elapsedMs = System.currentTimeMillis() - start,
+                total = nodes.size,
+                alive = alive,
+                dead = dead,
+                unprobed = unprobed,
+                aliveRatio = SmartPoolProbeStats.ratio(alive, nodes.size),
+                byProtocol = SmartPoolProbeStats.groupBy(nodes) { SmartPoolProbeStats.protocolKey(it) },
+                byNetwork = SmartPoolProbeStats.groupBy(nodes) { SmartPoolProbeStats.networkKey(it) },
+                deadByProtocol = SmartPoolProbeStats.deadByProtocol(nodes)
+            )
+            val perProtocol = result.byProtocol.entries.joinToString(",") { "${it.key}:${it.value["alive"]}/${it.value["total"]}" }
+            LogUtil.i(
+                SmartPoolConstants.TAG,
+                "📊 [Sweep] total=${result.total} alive=${result.alive} dead=${result.dead} unprobed=${result.unprobed} aliveRatio=${result.aliveRatio} elapsedMs=${result.elapsedMs} byProtocol=$perProtocol"
+            )
+            return result
+        } finally {
+            sweepInFlight.set(false)
+        }
+    }
+
+    /** T4-5: однократный полный обмер после старта сессии; общий single-flight с ручным `/sweep`. */
+    private suspend fun runInitialSweepOnce() {
+        if (!initialSweepDone.compareAndSet(false, true)) return
+        val result = runCatching { fullSweep(INITIAL_SWEEP_TIMEOUT_MS, INITIAL_SWEEP_CONCURRENCY) }
+            .onFailure { LogUtil.w(SmartPoolConstants.TAG, "📊 [Sweep] initial sweep failed: ${it.javaClass.simpleName}", it) }
+            .getOrNull() ?: return
+        if (result.busy) {
+            LogUtil.i(SmartPoolConstants.TAG, "📊 [Sweep] initial sweep skipped: another sweep is in flight")
+        }
+    }
+
 
 
     private suspend fun sweepColdCandidatesFairly() {
@@ -208,6 +298,7 @@ class SmartPoolProber(
             targets.distinctBy { it.localPort }.forEach { target ->
                 launch {
                     val rtt = doProbe(target.localPort)
+                    target.markProbe(rtt)
                     target.latencyMs = rtt
                     if (rtt > 0) {
                         target.failCount = 0
@@ -332,5 +423,85 @@ class SmartPoolProber(
                 }
             }
         }.getOrDefault(-1L)
+    }
+}
+
+/** T4-4: результат полного обмера пула (`GET /sweep` и однократный initial sweep). */
+data class SweepResult(
+    val elapsedMs: Long = 0,
+    val total: Int = 0,
+    val alive: Int = 0,
+    val dead: Int = 0,
+    val unprobed: Int = 0,
+    val aliveRatio: Double = 0.0,
+    val byProtocol: Map<String, Map<String, Any>> = emptyMap(),
+    val byNetwork: Map<String, Map<String, Any>> = emptyMap(),
+    val deadByProtocol: Map<String, Int> = emptyMap(),
+    val busy: Boolean = false
+) {
+    fun toJsonMap(): Map<String, Any?> = linkedMapOf(
+        "elapsedMs" to elapsedMs,
+        "total" to total,
+        "alive" to alive,
+        "dead" to dead,
+        "unprobed" to unprobed,
+        "aliveRatio" to aliveRatio,
+        "byProtocol" to byProtocol,
+        "byNetwork" to byNetwork,
+        "deadByProtocol" to deadByProtocol
+    )
+}
+
+/** T4-3/T4-4: общие счётчики «сколько живых» по состоянию нод (без сети, чистая функция). */
+object SmartPoolProbeStats {
+
+    fun ratio(alive: Int, total: Int): Double =
+        if (total <= 0) 0.0 else kotlin.math.round(alive.toDouble() / total * 100.0) / 100.0
+
+    fun protocolKey(node: SmartNodeState): String = node.profile.configType.name.lowercase(Locale.ROOT)
+
+    fun networkKey(node: SmartNodeState): String =
+        node.profile.network?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: "tcp"
+
+    fun groupBy(nodes: List<SmartNodeState>, keyOf: (SmartNodeState) -> String): Map<String, Map<String, Any>> {
+        val out = sortedMapOf<String, Map<String, Any>>()
+        nodes.groupBy(keyOf).forEach { (key, group) ->
+            val total = group.size
+            val probed = group.count { it.probeCount > 0 }
+            val alive = group.count { it.probeCount > 0 && it.lastProbeOk }
+            out[key] = linkedMapOf(
+                "total" to total,
+                "probed" to probed,
+                "alive" to alive,
+                "dead" to (probed - alive),
+                "unprobed" to (total - probed),
+                "aliveRatio" to ratio(alive, total)
+            )
+        }
+        return out
+    }
+
+    fun deadByProtocol(nodes: List<SmartNodeState>): Map<String, Int> {
+        val out = sortedMapOf<String, Int>()
+        nodes.groupBy { protocolKey(it) }.forEach { (key, group) ->
+            out[key] = group.count { it.probeCount > 0 && !it.lastProbeOk }
+        }
+        return out
+    }
+
+    fun summary(nodes: List<SmartNodeState>): Map<String, Any?> {
+        val total = nodes.size
+        val probed = nodes.count { it.probeCount > 0 }
+        val alive = nodes.count { it.probeCount > 0 && it.lastProbeOk }
+        return linkedMapOf(
+            "total" to total,
+            "probed" to probed,
+            "unprobed" to (total - probed),
+            "alive" to alive,
+            "dead" to (probed - alive),
+            "aliveRatio" to ratio(alive, total),
+            "byProtocol" to groupBy(nodes) { protocolKey(it) },
+            "byNetwork" to groupBy(nodes) { networkKey(it) }
+        )
     }
 }

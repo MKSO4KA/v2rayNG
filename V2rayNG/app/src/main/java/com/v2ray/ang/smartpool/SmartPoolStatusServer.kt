@@ -14,7 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SmartPoolStatusServer(
     private val balancer: SmartPoolBalancer,
     private val recruiter: SmartPoolRecruiter?,
-    private val port: Int = SmartPoolConstants.STATUS_PORT
+    private val port: Int = SmartPoolConstants.STATUS_PORT,
+    private val prober: SmartPoolProber? = null
 ) {
     private val isRunning = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -58,22 +59,17 @@ class SmartPoolStatusServer(
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.US_ASCII))
             val reqLine = reader.readLine() ?: return
             val out = client.getOutputStream()
+            val path = reqLine.split(" ").getOrNull(1)?.substringBefore('?')?.trimEnd('/')?.ifBlank { "/" }
 
-            if (reqLine.startsWith("GET /status") || reqLine.startsWith("GET / ")) {
-                val json = buildStatusJson()
-                val body = json.toByteArray(Charsets.UTF_8)
-                val headers = "HTTP/1.1 200 OK\r\n" +
-                        "Content-Type: application/json; charset=utf-8\r\n" +
-                        "Access-Control-Allow-Origin: *\r\n" +
-                        "Content-Length: ${body.size}\r\n" +
-                        "Connection: close\r\n\r\n"
-                out.write(headers.toByteArray(Charsets.US_ASCII))
-                out.write(body)
-                out.flush()
-            } else {
-                val notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                out.write(notFound.toByteArray(Charsets.US_ASCII))
-                out.flush()
+            when {
+                // T4-4: разовый полный обмер пула (single-flight, 409 при уже идущем обмере).
+                reqLine.startsWith("GET ") && path == "/sweep" -> respondSweep(out)
+                reqLine.startsWith("GET /status") || reqLine.startsWith("GET / ") -> writeJson(out, 200, "OK", buildStatusJson())
+                else -> {
+                    val notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    out.write(notFound.toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -81,7 +77,35 @@ class SmartPoolStatusServer(
         }
     }
 
-    private fun buildStatusJson(): String {
+    private fun writeJson(out: java.io.OutputStream, code: Int, reason: String, json: String) {
+        val body = json.toByteArray(Charsets.UTF_8)
+        val headers = "HTTP/1.1 $code $reason\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                "Content-Length: ${body.size}\r\n" +
+                "Connection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun respondSweep(out: java.io.OutputStream) {
+        val prb = prober
+        if (prb == null) {
+            writeJson(out, 503, "Service Unavailable", JsonUtil.toJson(mapOf("error" to "prober_unavailable")))
+            return
+        }
+        val result = kotlinx.coroutines.runBlocking {
+            prb.fullSweep(SmartPoolProber.SWEEP_TIMEOUT_MS, SmartPoolProber.SWEEP_CONCURRENCY)
+        }
+        if (result.busy) {
+            writeJson(out, 409, "Conflict", JsonUtil.toJson(mapOf("busy" to true)))
+            return
+        }
+        writeJson(out, 200, "OK", JsonUtil.toJson(result.toJsonMap()))
+    }
+
+    fun buildStatusJson(): String {
         val leader = balancer.getCurrentLeader()
         val allNodes = balancer.listAll()
         val hotNodes = balancer.getHotNodes()
@@ -136,7 +160,10 @@ class SmartPoolStatusServer(
                     "protocol" to it.profile.configType.name.lowercase(),
                     "server" to it.profile.server,
                     "isAvailable" to it.isAvailable(),
-                    "cooldownRemainingSec" to ((it.cooldownUntil - System.currentTimeMillis()).coerceAtLeast(0L) / 1000)
+                    "cooldownRemainingSec" to ((it.cooldownUntil - System.currentTimeMillis()).coerceAtLeast(0L) / 1000),
+                    "probed" to (it.probeCount > 0),
+                    "probeCount" to it.probeCount,
+                    "lastProbeAt" to it.lastProbeAt
                 )
             },
             "recruiter" to mapOf(
@@ -153,7 +180,9 @@ class SmartPoolStatusServer(
             "memory" to mapOf(
                 "javaHeapMb" to javaHeap,
                 "nativeHeapMb" to nativeHeap
-            )
+            ),
+            // T4-3: «сколько нод реально живых» — отделяет «ещё не мерили» от «мерили, не ответило».
+            "probe" to SmartPoolProbeStats.summary(allNodes)
         )
         routingSummary?.let { data["routing"] = it }
         return JsonUtil.toJson(data)

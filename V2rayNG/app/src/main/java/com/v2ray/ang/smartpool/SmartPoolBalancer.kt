@@ -14,8 +14,18 @@ data class SmartNodeState(
     var isBanned: Boolean = false,
     val hash: String = SmartNodeHasher.computeNodeHash(profile),
     var firstSeenTime: Long = System.currentTimeMillis(),
-    var lastSuccessTime: Long = System.currentTimeMillis()
+    var lastSuccessTime: Long = System.currentTimeMillis(),
+    // T4-1: счётчики пробы — отличают «ещё не мерили» (probeCount == 0) от «мерили, не ответило» (lastProbeOk == false).
+    var probeCount: Int = 0,
+    var lastProbeAt: Long = 0,
+    var lastProbeOk: Boolean = false
 ) {
+    fun markProbe(rtt: Long) {
+        probeCount++
+        lastProbeAt = System.currentTimeMillis()
+        lastProbeOk = rtt > 0
+    }
+
     fun isAvailable(): Boolean {
         val now = System.currentTimeMillis()
         return !isBanned && now >= cooldownUntil

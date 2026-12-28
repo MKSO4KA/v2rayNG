@@ -1,6 +1,7 @@
 package com.v2ray.ang.smartpool
 
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.NetUtils
 import java.util.Locale
 
@@ -44,7 +45,13 @@ object SmartPoolNodeFilter {
         val port = profile.serverPort?.trim() ?: "0"
         val user = profile.password ?: profile.username ?: ""
         val key = profile.publicKey ?: profile.sni ?: profile.host ?: ""
-        return "$proto://$host:$port#u=$user#k=$key"
+        // T4-7: транспорт входит в ключ дедупа — ноды с одинаковыми proto/host/port/user/sni,
+        // но разным network/path/host/serviceName больше не склеиваются в одну.
+        val network = profile.network?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val path = profile.path?.trim().orEmpty()
+        val hostHeader = profile.host?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val serviceName = profile.serviceName?.trim().orEmpty()
+        return "$proto://$host:$port#u=$user#k=$key#n=$network#p=$path#h=$hostHeader#s=$serviceName"
     }
 
     fun filterAndDeduplicate(nodes: List<ProfileItem>, filterRegex: String? = null): List<ProfileItem> {
@@ -69,6 +76,11 @@ object SmartPoolNodeFilter {
             seenEndpoints[endpKey] = node
             unique.add(node)
         }
+        // T4-6: телеметрия фильтра/дедупа — видно, сколько нод отсеялось на каком шаге.
+        LogUtil.i(
+            SmartPoolConstants.TAG,
+            "SmartPool: [Filter] invalid=${nodes.size - validNodes.size} dedup=${candidates.size}->${unique.size}"
+        )
         return unique
     }
 

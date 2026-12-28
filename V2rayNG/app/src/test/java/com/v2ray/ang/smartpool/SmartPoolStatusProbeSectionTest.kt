@@ -52,7 +52,10 @@ class SmartPoolStatusProbeSectionTest {
         }
         val pool = map["pool"] as Map<String, Any?>
         assertEquals(4, (pool["total"] as Number).toInt())
-        assertTrue((map["leader"] as Map<String, Any?>)["port"] != null)
+        val leader = map["leader"] as Map<String, Any?>
+        assertTrue(leader["port"] != null)
+        // N1 (отчёт 39): lastProbeOk виден и у лидера (30001 прошёл пробу 100L)
+        assertEquals(true, leader["lastProbeOk"])
 
         // T4-3: новая секция probe
         val probe = map["probe"] as Map<String, Any?>
@@ -95,6 +98,53 @@ class SmartPoolStatusProbeSectionTest {
         assertEquals(false, cold3["probed"])
         assertEquals(0, (cold3["probeCount"] as Number).toInt())
         assertEquals(0L, (cold3["lastProbeAt"] as Number).toLong())
+        // N1 (отчёт 39): lastProbeOk в cold[] — «мерили, не ответило» и «не мерили» различимы по полю
+        assertEquals(false, cold2["lastProbeOk"])
+        assertEquals(false, cold3["lastProbeOk"])
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun testLastProbeOkIsExposedForLeaderStandbyStashAndCold() {
+        val balancer = SmartPoolBalancer((1..4).map { createNode(it) })
+        val byPort = balancer.listAll().associateBy { it.localPort }
+
+        val leader = byPort.getValue(30001)
+        leader.latencyMs = 100L
+        leader.markProbe(100L)
+        balancer.setEarlyLeader(leader)
+
+        val standby = byPort.getValue(30002)
+        standby.latencyMs = 120L
+        standby.markProbe(120L)
+        balancer.addEarlyStandby(standby)
+
+        val stashNode = byPort.getValue(30003)
+        stashNode.latencyMs = 130L
+        stashNode.markProbe(130L)
+        val recruiter = SmartPoolRecruiter(balancer, toleranceMs = 30.0)
+        recruiter.warmStash.offer(stashNode)
+
+        val coldNode = byPort.getValue(30004)
+        coldNode.markProbe(-1L)
+
+        val json = SmartPoolStatusServer(balancer, recruiter).buildStatusJson()
+        val map = JsonUtil.fromJson(json, Map::class.java) as Map<String, Any?>
+
+        val leaderMap = map["leader"] as Map<String, Any?>
+        assertEquals(30001, (leaderMap["port"] as Number).toInt())
+        assertEquals(true, leaderMap["lastProbeOk"])
+
+        val standbys = map["standbys"] as List<Map<String, Any?>>
+        assertEquals(true, standbys.first { (it["port"] as Number).toInt() == 30002 }["lastProbeOk"])
+
+        val stash = map["stash"] as List<Map<String, Any?>>
+        assertEquals(true, stash.first { (it["port"] as Number).toInt() == 30003 }["lastProbeOk"])
+
+        val cold = map["cold"] as List<Map<String, Any?>>
+        val coldMap = cold.first { (it["port"] as Number).toInt() == 30004 }
+        assertEquals(false, coldMap["lastProbeOk"])
+        assertEquals(true, coldMap["probed"])
     }
 
     @Test

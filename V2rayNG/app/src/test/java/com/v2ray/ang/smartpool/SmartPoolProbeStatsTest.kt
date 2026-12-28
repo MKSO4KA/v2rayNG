@@ -76,10 +76,13 @@ class SmartPoolProbeStatsTest {
         assertFalse(recruiter.warmStash.any { it.localPort == slowPort })
         assertEquals(8, balancer.getStandbyCount())
 
-        // Не ответившая нода помечена как «мерили — не ответило»
+        // D4-остаток (отчёт 39): cutoff-таймаут рекрутёра — не проба liveness. Нода, не ответившая
+        // за cutoff, не переводится в lastProbeOk=false и не получает probeCount: счётчики пробы
+        // обновляет только успешный ответ (иначе короткий cutoff рушил /status.probe.aliveRatio).
         val dead = balancer.listAll().first { it.localPort == deadPort }
-        assertEquals(1, dead.probeCount)
+        assertEquals(0, dead.probeCount)
         assertFalse(dead.lastProbeOk)
+        assertEquals(0L, dead.lastProbeAt)
         assertEquals(-1L, dead.latencyMs)
     }
 

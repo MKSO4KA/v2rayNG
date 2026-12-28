@@ -122,8 +122,12 @@ class SmartPoolRecruiter(
                         if (node.localPort in hotPorts) return@launch
 
                         val rtt = probeFunc(node.localPort, cutoffMs)
-                        node.markProbe(rtt)
                         if (rtt > 0) {
+                            // D4-остаток: cutoff-проба — это отбор в тёплый пул, а не проверка liveness.
+                            // Таймаут cutoff (150…5000 мс) не должен переводить ноду в lastProbeOk=false:
+                            // иначе /status.probe.aliveRatio рушится, хотя полный обмер (2,5–5 с) видит ноды
+                            // живыми. Счётчики пробы обновляет только успешный ответ — как и раньше.
+                            node.markProbe(rtt)
                             // T4-2: живую ноду фиксируем ДО проверки cutoff — иначе медленная живая нода
                             // навсегда остаётся «-1» и не попадает в «известную задержку».
                             node.latencyMs = rtt

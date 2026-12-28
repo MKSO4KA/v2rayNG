@@ -95,15 +95,24 @@ class SmartPoolStatusServer(
             writeJson(out, 503, "Service Unavailable", JsonUtil.toJson(mapOf("error" to "prober_unavailable")))
             return
         }
-        val result = kotlinx.coroutines.runBlocking {
-            prb.fullSweep(SmartPoolProber.SWEEP_TIMEOUT_MS, SmartPoolProber.SWEEP_CONCURRENCY)
-        }
+        val result = sweepOnIo(prb)
         if (result.busy) {
             writeJson(out, 409, "Conflict", JsonUtil.toJson(mapOf("busy" to true)))
             return
         }
         writeJson(out, 200, "OK", JsonUtil.toJson(result.toJsonMap()))
     }
+
+    /**
+     * D3-2: обмер идёт на многопоточном [kotlinx.coroutines.Dispatchers.IO], а не на однопоточном
+     * event loop `runBlocking {}`. `doProbe` блокирующий (сокет), поэтому без диспетчера дочерние
+     * `launch` из `fullSweep` выполнялись строго по одному и `Semaphore(SWEEP_CONCURRENCY)` не давал
+     * параллельности: 210 нод — 162 314 мс вместо ≤ 52 500 мс (отчёт 38 §4, D3-2).
+     */
+    fun sweepOnIo(prb: SmartPoolProber): SweepResult =
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            prb.fullSweep(SmartPoolProber.SWEEP_TIMEOUT_MS, SmartPoolProber.SWEEP_CONCURRENCY)
+        }
 
     fun buildStatusJson(): String {
         val leader = balancer.getCurrentLeader()
@@ -129,7 +138,8 @@ class SmartPoolStatusServer(
                     "failCount" to it.failCount,
                     "protocol" to it.profile.configType.name.lowercase(),
                     "server" to it.profile.server,
-                    "isAvailable" to it.isAvailable()
+                    "isAvailable" to it.isAvailable(),
+                    "lastProbeOk" to it.lastProbeOk
                 )
             },
             "standbys" to standbys.map {
@@ -140,7 +150,8 @@ class SmartPoolStatusServer(
                     "failCount" to it.failCount,
                     "protocol" to it.profile.configType.name.lowercase(),
                     "server" to it.profile.server,
-                    "isAvailable" to it.isAvailable()
+                    "isAvailable" to it.isAvailable(),
+                    "lastProbeOk" to it.lastProbeOk
                 )
             },
             "stash" to stashList.map {
@@ -148,7 +159,8 @@ class SmartPoolStatusServer(
                     "remarks" to it.profile.remarks,
                     "port" to it.localPort,
                     "latencyMs" to it.latencyMs,
-                    "protocol" to it.profile.configType.name.lowercase()
+                    "protocol" to it.profile.configType.name.lowercase(),
+                    "lastProbeOk" to it.lastProbeOk
                 )
             },
             "cold" to coldNodes.map {
@@ -163,7 +175,8 @@ class SmartPoolStatusServer(
                     "cooldownRemainingSec" to ((it.cooldownUntil - System.currentTimeMillis()).coerceAtLeast(0L) / 1000),
                     "probed" to (it.probeCount > 0),
                     "probeCount" to it.probeCount,
-                    "lastProbeAt" to it.lastProbeAt
+                    "lastProbeAt" to it.lastProbeAt,
+                    "lastProbeOk" to it.lastProbeOk
                 )
             },
             "recruiter" to mapOf(

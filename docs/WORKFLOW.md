@@ -51,6 +51,20 @@
 > **исключить ситуацию «доступна только одна нода-лидер»** — проверять, что работают и другие
 > ноды/пулы, а не только лидер.
 
+> **ТАПЫ И КЛИКИ — ТОЛЬКО ЧЕРЕЗ ОБВЯЗКУ (T10, требование владельца).** В приложении
+> `com.v2ray.ang.fdroid` любые тапы/свайпы/ввод текста выполняются только через MCP `v2rayng_ui__*`
+> (`app_status`, `focus_app`, `ui_dump`, `tap`, `swipe`, `input_text`, `key`, `screenshot`) или fallback CLI
+> `python E:\v2rayNG\scripts\ui\app_ui.py tap --text "…"` в `run_command`. Обвязка сама проверяет, что на
+> переднем плане ровно `com.v2ray.ang.fdroid`, экран включён и нет keyguard, и берёт координаты из свежего
+> `uiautomator dump`; сырых координат не принимает никто. `adb shell input tap X Y`, `input keyevent
+> HOME|RECENTS|POWER`, `am start` сторонних пакетов (в т.ч. для «возврата»), `monkey` без явного пакета —
+> **запрещены**. Если обвязка вернула `ok:false` (`foreground != com.v2ray.ang.fdroid`, `keyguard_shown`,
+> `screen_off`, `no_match`, `ambiguous`) — агент **останавливается**, фиксирует причину в отчёте и (только
+> через `focus_app()` / `app_ui.py focus`) возвращает наше приложение на экран; повторный слепой тап по тем
+> же координатам запрещён. Для негативного теста допустимо `adb shell am start -a android.settings.SETTINGS` —
+> вывести экран и **ничего не нажимать**. Каждый отчёт этапа 3 прикладывает выдержку из
+> `tmp-agents/ui-harness.log` (вызовы с `foreground_before/after` и отказами).
+
 Нумерация отчётов сквозная: `01-`, `02-`, … Номера не переиспользуются, старые отчёты не
 переписываются (исправление — новый отчёт `errata`).
 
@@ -103,6 +117,22 @@
     нода-лидер: проверить, что работают и другие ноды/пулы, а не только лидер. Пункт, который не
     проверен на устройстве, пишется как НЕ ПРОВЕРЕНО, а не ПОДТВЕРЖДЕНО.»
 
+14. **Безопасные тапы — только через обвязку `v2rayng_ui` (T10, требование владельца; тапы — см. п. 13 по
+    обязанности прогона).** Ты ОБЯЗАН делать тапы/клики/ввод **только** через обвязку: инструменты MCP
+    `v2rayng_ui__*` (`app_status`, `focus_app`, `ui_dump`, `tap`, `swipe`, `input_text`, `key`, `screenshot`)
+    или, если их не видно, fallback CLI
+    `python E:\v2rayNG\scripts\ui\app_ui.py status|focus|dump|tap|swipe|text|key|shot` в `run_command`. Сначала
+    `v2rayng_ui__app_status` (или `app_ui.py status`): он показывает `foreground`, `is_target`, `safe_to_tap`.
+    Перед каждым мутирующим вызовом обвязка сама проверяет, что на переднем плане `com.v2ray.ang.fdroid`
+    (ровно этот пакет, release `com.v2ray.ang` запрещён), экран включён (`mWakefulness=Awake`) и нет keyguard;
+    при несовпадении — отказ `ok:false`, команда `input` не выполняется. Сырой `adb shell input tap X Y`,
+    `input keyevent HOME|RECENTS|POWER`, `am start` чужих пакетов и `monkey` без пакета — запрещены.
+    Отказ обвязки (`ok:false`) — **не повод обходить её руками**: верни приложение через `focus_app()` /
+    `app_ui.py focus` и повтори уже через обвязку; если отказ повторный — запиши в отчёт как дефект.
+    Единственное исключение — негативный тест «чужое приложение»: `am start -a android.settings.SETTINGS`
+    выводит экран Settings, и **ничего там не нажимается**; в отчёт — выдержка из
+    `tmp-agents/ui-harness.log` (там же `result:"refused"` с причиной).
+
 Размер задания: одна цель, 4–10 правок, один отчёт.
 
 ---
@@ -130,6 +160,13 @@
 - Отчёт агента — не доказательство. Проверяй сам: открой файл отчёта, посмотри числа из XML
   (`V2rayNG\app\build\test-results\testFdroidDebugUnitTest\*.xml`), цитату `BUILD SUCCESSFUL`,
   вывод команды.
+- **Перед запуском этапа 3 по T10 и дальше (обвязка `v2rayng_ui`, требование владельца):** проверь
+  `coddy mcp list` (должен быть `v2rayng_ui  global  ready  C:\Python314\python.exe -u E:\v2rayNG\scripts\ui\app_ui_mcp.py`)
+  или что файл `E:\v2rayNG\scripts\ui\app_ui.py` на месте; в промпт этапа 3 включи пункт 14 из §3
+  дословно. В отчёте этапа 3 проверь: есть выдержка `tmp-agents/ui-harness.log` (или `app_ui.py status`
+  в отчёте), все тапы имеют `foreground_before=foreground_after=com.v2ray.ang.fdroid`; если в отчёте
+  есть `adb shell input tap` с координатами или `keyevent` HOME/RECENTS/POWER — приёмка **не
+  засчитывается** (нарушение правила владельца T10).
 - **Приёмка этапа 3 без реального прогона на устройстве `ca8fcf7` в приложении v2rayNG
   (`com.v2ray.ang.fdroid`) не засчитывается** (требование заказчика): оркестратор проверяет, что
   в отчёте есть доказательства с устройства (logcat, `/status` 29998, `curl` через 10808/10807,
@@ -221,4 +258,14 @@
   на одной подписке `import sub`, и с проверкой, что доступна не только нода-лидер.
 - Не удалять/не переписывать старые отчёты `docs/reports/`.
 - Не «чинить» падающий тест удалением теста. Помечать причину.
+- Не тапать вслепую: `adb shell input tap X Y` по «старым» координатам и `input keyevent 4` «для возврата»
+  без проверки foreground — запрещены (инциденты: отчёт 46:173 — выход в `com.yablio.sendfilestotv`,
+  отчёт 28:198-200 — выход в LiteBrowser). Любой тап/свайп/ввод — только через `v2rayng_ui__*` или
+  `scripts/ui/app_ui.py`.
+- Не использовать `keyevent HOME|RECENTS|POWER` и `am start` чужих пакетов (единственное исключение —
+  `adb shell am start -a android.settings.SETTINGS` для негативного теста «чужое приложение», без
+  единого тапа на экране Settings); `monkey` без явного пакета — тоже запрещён.
+- Не тапать, если не уверен, какое приложение на переднем плане: остановиться, вызвать
+  `v2rayng_ui__app_status` / `app_ui.py status`, записать `foreground`/`safe_to_tap` в отчёт. Отказ
+  обвязки (`ok:false`) — стоп, а не повод дёргать adb руками.
 - Не коммитить секреты (`githubToken`, Gist-токены, ссылки подписок, `*.jks`, `signing.properties`).

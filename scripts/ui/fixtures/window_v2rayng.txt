@@ -1,0 +1,13 @@
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #0:
+    mCurrentFocus=Window{9a8c1b2 u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity}
+    mFocusedApp=AppWindowToken{5b8e0a1 token=Token{d0c1 u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity}}
+WINDOW MANAGER POLICY STATE (dumpsys window policy)
+    mSafeMode=false
+    mShowingLockscreen=false
+    mDreamingLockscreen=false
+    isStatusBarKeyguard=false
+    mKeyguardShowing=false
+    mAwake=true
+    mScreenOnEarly=true
+    mScreenOnFully=true

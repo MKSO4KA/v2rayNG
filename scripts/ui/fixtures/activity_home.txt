@@ -1,0 +1,8 @@
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+
+  Stack #1: type=home mode=fullscreen
+  isSleeping=false
+  mResumedActivity: ActivityRecord{b7e2f11 u0 com.android.launcher3/.uio.HomeActivity t1}
+  topResumedActivity=ActivityRecord{b7e2f11 u0 com.android.launcher3/.uio.HomeActivity t1}
+  mFocusedApp=AppWindowToken{0aa11bb token=Token{cc33 u0 com.android.launcher3/.uio.HomeActivity}}

@@ -1,0 +1,10 @@
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #0:
+    mCurrentFocus=Window{8f3c2de u0 com.android.settings/com.android.settings.Settings}
+    mFocusedApp=AppWindowToken{1a2b3c4 token=Token{e5f6 u0 com.android.settings/.Settings}}
+WINDOW MANAGER POLICY STATE (dumpsys window policy)
+    mShowingLockscreen=false
+    mDreamingLockscreen=false
+    isStatusBarKeyguard=false
+    mKeyguardShowing=false
+    mAwake=true

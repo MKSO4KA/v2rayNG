@@ -1,0 +1,5 @@
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+
+  Stack #3: type=standard mode=fullscreen
+  ResumedActivity: ActivityRecord{4b1c9a0 u0 com.yablio.sendfilestotv/.MainActivity t3}

@@ -1,0 +1,5 @@
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+
+  Stack #12: type=standard mode=fullscreen
+  mResumedActivity: ActivityRecord{2c1f0ab u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity t12}

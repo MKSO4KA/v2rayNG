@@ -1,0 +1,14 @@
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+
+  Stack #12: type=standard mode=fullscreen
+  isSleeping=false
+  mResumedActivity: ActivityRecord{2c1f0ab u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity t12}
+    mCurrentFocus=Window{9a8c1b2 u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity}
+  ResumedActivity: ActivityRecord{2c1f0ab u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity t12}
+  topResumedActivity=ActivityRecord{2c1f0ab u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity t12}
+  mFocusedApp=AppWindowToken{5b8e0a1 token=Token{d0c1 u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity}}
+
+  Running activities (most recent first):
+    TaskRecord{7c2b1a u0 com.v2ray.ang.fdroid t12}
+      Run #0: ActivityRecord{2c1f0ab u0 com.v2ray.ang.fdroid/com.v2ray.ang.ui.main.MainActivity t12}

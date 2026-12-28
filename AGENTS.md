@@ -95,10 +95,28 @@ cd E:\v2rayNG\V2rayNG
 - Lint is configured in `V2rayNG/app/build.gradle.kts` (`abortOnError = false`, `ExtraTranslation`
   and `MissingTranslation` disabled): a lint run reports, it does not fail the build. Fix what the
   report lists, do not mask it with a baseline.
+- UI harness tests (pure Python, no device, fake adb):
+  `C:\Python314\python.exe -m unittest discover -s E:\v2rayNG\scripts\ui -p "test_app_ui.py"`
+  (or `C:\Python314\python.exe E:\v2rayNG\scripts\ui\test_app_ui.py -v`); expected `Ran 83 tests … OK`.
 
 ## Device
 
 `adb` is at `E:\Android\Sdk\platform-tools\adb.exe` (not on PATH by default).
+
+**Taps only inside v2rayNG (T10, owner's rule).** Every tap, swipe and text input on the device goes
+through the harness — MCP server `v2rayng_ui` (`v2rayng_ui__app_status`, `focus_app`, `ui_dump`, `tap`,
+`swipe`, `input_text`, `key`, `screenshot`) or, when the MCP tools are not visible, the fallback CLI
+`C:\Python314\python.exe E:\v2rayNG\scripts\ui\app_ui.py status|focus|dump|tap|swipe|text|key|shot` via
+`run_command`. Start with `app_status`: it checks that the device is online, the screen is awake
+(`mWakefulness=Awake`), there is no keyguard and the foreground package is exactly
+`com.v2ray.ang.fdroid` (any of its activities; the release package `com.v2ray.ang` is forbidden); the
+coordinates come from a fresh `uiautomator dump` taken inside the same call, and the guard is repeated
+right before `input`. Raw `adb shell input tap X Y`, `input keyevent HOME|RECENTS|POWER`, `am start` of
+foreign packages and `monkey` without a package are forbidden; `keyevent 4` on the root screen leaves
+the app for the previous one (incidents: `docs/reports/28-…:198`, `docs/reports/46-…:173`). An
+`ok:false` from the harness is a stop with a reason (journal: `tmp-agents/ui-harness.log`), not a retry
+by hand — bring the app back with `focus_app()` / `app_ui.py focus`. The only allowed foreign start is
+`am start -a android.settings.SETTINGS` for the negative test, and nothing is tapped there.
 
 ```powershell
 & 'E:\Android\Sdk\platform-tools\adb.exe' devices
@@ -139,6 +157,11 @@ on the device is `НЕ ПРОВЕРЕНО`, never `ПОДТВЕРЖДЕНО`.
   to show device evidence (logcat, `/status` on 29998, `curl` through 10808/10807, listening sockets,
   screenshots), obtained in the app on the subscription `import sub`, with more than just
   the leader node proven to work.
+- Never tap blindly: any `input tap`/`swipe`/`text` goes through the harness (`v2rayng_ui__*` or
+  `scripts/ui/app_ui.py`); an `ok:false` from it is a stop with a reason, not a retry by hand.
+  `adb shell input tap X Y`, `input keyevent HOME|RECENTS|POWER` and `am start` of foreign packages
+  are forbidden (the only exception is `am start -a android.settings.SETTINGS` for the negative test,
+  with no taps on that screen).
 - Keep `tmp-agents/trace-NN.md` and your section of `docs/state/<task>.md` up to date while you work;
   both outlive the stage. Deleting the trace is a defect, not tidiness.
 

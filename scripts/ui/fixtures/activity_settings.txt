@@ -1,0 +1,13 @@
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+
+  Stack #4: type=standard mode=fullscreen
+  isSleeping=false
+  mResumedActivity: ActivityRecord{8f3c2de u0 com.android.settings/.Settings t4}
+  ResumedActivity: ActivityRecord{8f3c2de u0 com.android.settings/.Settings t4}
+  topResumedActivity=ActivityRecord{8f3c2de u0 com.android.settings/.Settings t4}
+  mFocusedApp=AppWindowToken{1a2b3c4 token=Token{e5f6 u0 com.android.settings/.Settings}}
+
+  Running activities (most recent first):
+    TaskRecord{1a2b3d u0 com.android.settings t4}
+      Run #0: ActivityRecord{8f3c2de u0 com.android.settings/.Settings t4}

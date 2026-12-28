@@ -141,6 +141,17 @@ JVM-тестами закрыто 354 теста, но вне JVM остаётс
 - **`gradlew` оставляет «висящую» задачу** в списке фоновых задач после `BUILD SUCCESSFUL`
   (демон наследует stdout) — это нормально, вывод уже собран; демон переиспользуется.
   На момент передачи висит зомби `bg_44` (сборка P1) — на работу не влияет, остановить не удалось.
+- **UI-тапы.** Слепые координаты уже дважды уводили проверку в другое приложение: `keyevent 4` вывел из
+  приложения в `com.yablio.sendfilestotv` (отчёт 46:173) и в LiteBrowser (отчёт 28:198-200), а `input tap`
+  по старым координатам после появления клавиатуры попал в затемнение диалога (отчёт 25:133,195). С тех пор
+  любой тап/свайп/ввод — только через обвязку T10: MCP `v2rayng_ui__*` (сервер `v2rayng_ui` в глобальном
+  `C:\Users\Administrator\.coddy\mcp.json`, запись добавлена отчётом 68) или fallback CLI
+  `C:\Python314\python.exe E:\v2rayNG\scripts\ui\app_ui.py status|focus|dump|tap|swipe|text|key|shot`.
+  Обвязка проверяет `foreground == com.v2ray.ang.fdroid`, `mWakefulness=Awake`, отсутствие keyguard и берёт
+  координаты из свежего `uiautomator dump`; `ok:false` — стоп, а не обход. Журнал вызовов (JSONL, с
+  редакцией URL) — `tmp-agents/ui-harness.log`. Если `coddy mcp list` не показывает `v2rayng_ui` — работает
+  CLI; тесты обвязки: `C:\Python314\python.exe -m unittest discover -s E:\v2rayNG\scripts\ui -p "test_app_ui.py"`.
+  Ручной `adb shell input tap X Y`, `input keyevent HOME|RECENTS|POWER`, `am start` чужих пакетов — запрещены.
 - `make diff` в Makefile сломан (экранирование в рецепте) — не использовать.
 - `make monitor` ссылается на `tools/smart-monitor/main.go` — каталога `tools/` нет.
 - `Select-Object -First N` на пайпе от `bash -lc "make …"` валит задачу с exit −1 (закрывает пайп);

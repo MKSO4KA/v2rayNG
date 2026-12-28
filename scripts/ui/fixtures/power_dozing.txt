@@ -1,0 +1,7 @@
+POWER MANAGER (dumpsys power)
+
+Power Manager State:
+  mWakefulness=Dozing
+  mWakefulnessChanging=false
+  mIsPowered=false
+  mDisplayReady=false

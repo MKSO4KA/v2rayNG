@@ -61,8 +61,11 @@ class SubUpdateCascade(
             }
         }
 
-        // Уровень 3: эфемерный пул — только при выключенном ядре.
-        if (!isCoreRunning()) {
+        // Уровень 3: эфемерный пул — только при выключенном ядре и без активной пул-сессии.
+        // T6 (отчёт 53, дефект D1): в UI-процессе ядро/пул живут в `:daemon`, поэтому оба флага
+        // приходят из межпроцессного снимка; при живой пул-сессии второе ядро на занятых портах
+        // 30001+ не поднимается.
+        if (!isCoreRunning() && !hasPoolSession()) {
             val ephemeral = runCatching { ephemeralFetcher(url, prof, cycle) }.getOrNull()
             if (ephemeral != null && accept(ephemeral)) {
                 return finishSuccess(cycle, ephemeral.copy(via = VIA_EPHEMERAL), ephemeral.via.ifBlank { VIA_EPHEMERAL })

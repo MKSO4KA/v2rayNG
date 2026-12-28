@@ -53,6 +53,18 @@ class SubUpdateCycle(
     private val lock = Any()
     private val blacklist = LinkedHashSet<String>()
 
+    /**
+     * T6 (отчёт 53): хук изменения цикла. Реестр ставит его при создании цикла и публикует
+     * снимок в межпроцессное состояние, чтобы `/status` в `:daemon` видел чужой цикл (D2).
+     * У циклов, созданных напрямую в тестах, хук пуст.
+     */
+    @Volatile
+    var onChange: (() -> Unit)? = null
+
+    private fun notifyChanged() {
+        runCatching { onChange?.invoke() }
+    }
+
     /** Сколько уровней/нод реально пробовали (для логов и /status). */
     var attempts: Int = 0
         private set
@@ -77,25 +89,41 @@ class SubUpdateCycle(
     fun blacklistSnapshot(): List<String> = synchronized(lock) { blacklist.toList() }
 
     /** Нода не смогла дать подписку: ключ в ЧС цикла, причина — для лога (без секретов). */
-    fun markFailed(key: String, reason: String): Int = synchronized(lock) {
-        blacklist.add(key)
-        lastFailure = reason
-        blacklist.size
+    fun markFailed(key: String, reason: String): Int {
+        val size = synchronized(lock) {
+            blacklist.add(key)
+            lastFailure = reason
+            blacklist.size
+        }
+        notifyChanged()
+        return size
     }
 
-    fun recordAttempt() = synchronized(lock) { attempts++ }
+    fun recordAttempt() {
+        synchronized(lock) { attempts++ }
+        notifyChanged()
+    }
 
-    fun recordNodeAttempt() = synchronized(lock) { nodeAttempts++ }
+    fun recordNodeAttempt() {
+        synchronized(lock) { nodeAttempts++ }
+        notifyChanged()
+    }
 
-    fun markSucceeded(via: String, remarks: String? = null, port: Int? = null) = synchronized(lock) {
-        lastVia = via
-        lastRemarks = remarks
-        lastPort = port
-        lastFailure = null
+    fun markSucceeded(via: String, remarks: String? = null, port: Int? = null) {
+        synchronized(lock) {
+            lastVia = via
+            lastRemarks = remarks
+            lastPort = port
+            lastFailure = null
+        }
+        notifyChanged()
     }
 
     /** Меняем ЧС целиком (тесты/внутренние сценарии); после успеха список просто выбрасывается. */
-    fun clearBlacklist() = synchronized(lock) { blacklist.clear() }
+    fun clearBlacklist() {
+        synchronized(lock) { blacklist.clear() }
+        notifyChanged()
+    }
 
     fun remainingMs(now: Long = System.currentTimeMillis()): Long = deadlineAtMs - now
 
@@ -149,7 +177,9 @@ object SubUpdateCycleRegistry {
 
     fun start(subId: String): SubUpdateCycle {
         val cycle = SubUpdateCycle(seq.incrementAndGet(), subId)
+        cycle.onChange = { publishRunning(cycle) }
         active[subId] = cycle
+        publishRunning(cycle)
         return cycle
     }
 
@@ -157,7 +187,10 @@ object SubUpdateCycleRegistry {
 
     /** Снимает цикл с подписки; возвращает true, если он был активен. */
     fun finish(subId: String, cycle: SubUpdateCycle): Boolean {
-        lastFinished = cycle.snapshot(finished = true, finishedAtMs = System.currentTimeMillis())
+        val snapshot = cycle.snapshot(finished = true, finishedAtMs = System.currentTimeMillis())
+        lastFinished = snapshot
+        cycle.onChange = null
+        publishFinished(snapshot)
         return active.remove(subId, cycle)
     }
 
@@ -169,11 +202,37 @@ object SubUpdateCycleRegistry {
         lastFinished = null
     }
 
-    /** Аддитивная секция `subUpdate` для `/status` (старые ключи не меняются). */
-    fun statusSnapshot(): Map<String, Any?> {
-        val activeCycle = active.values.firstOrNull()
-        val snap = lastFinished ?: activeCycle?.snapshot()
-        return linkedMapOf(
+    /** T6 (отчёт 53): снимок идущего цикла — в межпроцессное состояние для `/status` в `:daemon`. */
+    private fun publishRunning(cycle: SubUpdateCycle) {
+        val snapshot = cycle.snapshot()
+        runCatching {
+            SubUpdateSharedState.publishCycle(
+                cycle = snapshot.id,
+                active = true,
+                attempts = snapshot.attempts,
+                blacklist = snapshot.blacklistSize,
+                lastVia = snapshot.lastVia,
+                lastResultAt = 0L
+            )
+        }
+    }
+
+    private fun publishFinished(snapshot: SubUpdateCycleSnapshot) {
+        runCatching {
+            SubUpdateSharedState.publishCycle(
+                cycle = snapshot.id,
+                active = false,
+                attempts = snapshot.attempts,
+                blacklist = snapshot.blacklistSize,
+                lastVia = snapshot.lastVia,
+                lastResultAt = snapshot.finishedAtMs ?: 0L
+            )
+        }
+    }
+
+    /** Локальный снимок реестра этого процесса (идущий цикл приоритетнее последнего). */
+    private fun localStatus(activeCycle: SubUpdateCycle?, snap: SubUpdateCycleSnapshot?): Map<String, Any?> =
+        linkedMapOf(
             "cycle" to (snap?.id ?: 0L),
             "active" to (activeCycle != null),
             "attempts" to (activeCycle?.attempts ?: snap?.attempts ?: 0),
@@ -181,6 +240,33 @@ object SubUpdateCycleRegistry {
             "lastVia" to (snap?.lastVia ?: "none").ifBlank { "none" },
             "lastResultAt" to (snap?.finishedAtMs ?: 0L)
         )
+
+    /** Снимок из общего состояния новее локального? (сначала по времени финиша, затем по номеру цикла) */
+    private fun sharedIsNewer(shared: Map<String, Any?>, local: Map<String, Any?>): Boolean {
+        val sharedAt = (shared["lastResultAt"] as? Number)?.toLong() ?: 0L
+        val localAt = (local["lastResultAt"] as? Number)?.toLong() ?: 0L
+        if (sharedAt != localAt) return sharedAt > localAt
+        val sharedCycle = (shared["cycle"] as? Number)?.toLong() ?: 0L
+        val localCycle = (local["cycle"] as? Number)?.toLong() ?: 0L
+        return sharedCycle > localCycle
+    }
+
+    /**
+     * Аддитивная секция `subUpdate` для `/status` (старые ключи не меняются).
+     *
+     * T6 (отчёт 53, дефект D2): `/status` отдаёт процесс `:daemon`, а цикл может исполняться в
+     * другом процессе (UI, `:bg`) — тогда берётся свежий снимок из [SubUpdateSharedState].
+     * Идущий цикл этого процесса всегда приоритетнее; из завершённых побеждает более новый.
+     */
+    fun statusSnapshot(): Map<String, Any?> {
+        val activeCycle = active.values.firstOrNull()
+        val snap = lastFinished ?: activeCycle?.snapshot()
+        val local = localStatus(activeCycle, snap)
+        if (activeCycle != null) return local
+        val shared = SubUpdateSharedState.sharedCycleStatus()
+        if (snap == null) return shared ?: local
+        if (shared != null && sharedIsNewer(shared, local)) return shared
+        return local
     }
 }
 

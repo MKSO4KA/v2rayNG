@@ -80,8 +80,10 @@ object SmartSubFetcher {
             profileFetcher = { url, p -> fetchViaProfileSocksAttempt(url, p) },
             poolNodesFetcher = { url, p, c -> fetchViaPoolNodesAttempt(url, p, c) },
             ephemeralFetcher = { url, p, c -> fetchViaEphemeralAttempt(url, p, c) },
-            isCoreRunning = { com.v2ray.ang.core.CoreServiceManager.isRunning() },
-            hasPoolSession = { SmartPoolManager.getCurrentLeader() != null }
+            // T6 (отчёт 53, D1): состояние ядра и пул-сессии — из своего процесса, иначе из
+            // межпроцессного снимка `:daemon` (UI-процесс, `:bg`), см. SubUpdateProcessState.
+            isCoreRunning = { SubUpdateProcessState.isCoreRunning() },
+            hasPoolSession = { SubUpdateProcessState.hasPoolSession() }
         )
         val attempt = cascade.run(subUrl, prof, cycle)
         return if (attempt.accepted) attempt.body.orEmpty() else ""
@@ -93,9 +95,11 @@ object SmartSubFetcher {
     }
 
     private fun fetchViaPoolNodesAttempt(url: String, prof: MimicryProfile, cycle: SubUpdateCycle): SubFetchAttempt {
-        val nodes = runCatching { SmartPoolManager.getPoolUpdateCandidates() }.getOrElse { emptyList() }
+        // T6 (отчёт 53): в UI-процессе балансировщика нет — кандидаты и креды берутся из
+        // межпроцессного снимка пул-сессии `:daemon` (иначе уровень 2 всегда был no_pool).
+        val nodes = SubUpdateProcessState.poolCandidates()
         if (nodes.isEmpty()) return SubFetchAttempt(error = "no_pool")
-        val auth = runCatching { SmartPoolManager.getPoolAuthCredentials() }.getOrNull()
+        val auth = SubUpdateProcessState.poolAuth()
         return SubUpdateViaNodes.fetch(url, prof, cycle, nodes, auth)
     }
 

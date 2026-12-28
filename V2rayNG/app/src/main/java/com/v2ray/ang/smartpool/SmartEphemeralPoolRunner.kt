@@ -41,8 +41,12 @@ object SmartEphemeralPoolRunner {
             subUrl = subUrl,
             prof = prof,
             cycle = cycle,
-            coreActive = { isCoreActive() },
-            candidatesProvider = { SmartPoolManager.getValidPoolCandidates() }
+            // T6 (отчёт 53, D1): состояние ядра, пул-сессия и занятость портов — из
+            // SubUpdateProcessState (свой процесс, иначе межпроцессный снимок `:daemon`).
+            coreActive = { SubUpdateProcessState.isCoreRunning() },
+            candidatesProvider = { SmartPoolManager.getValidPoolCandidates() },
+            poolSessionActive = { SubUpdateProcessState.hasPoolSession() },
+            portsBusy = { SubUpdateProcessState.portsBusy() }
         )
 
     /**
@@ -57,11 +61,18 @@ object SmartEphemeralPoolRunner {
         candidatesProvider: () -> List<ProfileItem>,
         poolSessionActive: () -> Boolean = {
             runCatching { SmartPoolManager.getCurrentLeader() != null }.getOrDefault(false)
-        }
+        },
+        portsBusy: () -> Boolean = { false }
     ): String? {
         if (coreActive()) return null
         if (poolSessionActive()) {
             LogUtil.d(SmartPoolConstants.TAG, "↩️ [EphemeralPool] Пул уже активен — скрытое ядро не поднимаем")
+            return null
+        }
+        // Дешёвая страховка от D1: порты 10807/10808/30001 заняты — пул/ядро уже слушают,
+        // второе ядро подняло бы конфликт портов и socks_auth на чужих инбаунах.
+        if (portsBusy()) {
+            LogUtil.w(SmartPoolConstants.TAG, "↩️ [EphemeralPool] Порты пула/диспетчера заняты — скрытое ядро не поднимаем")
             return null
         }
 

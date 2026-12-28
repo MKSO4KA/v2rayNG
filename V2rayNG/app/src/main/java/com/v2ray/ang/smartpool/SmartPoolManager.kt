@@ -24,6 +24,7 @@ object SmartPoolManager {
     @Volatile var currentLeaderRemarks: String? = null
     private val poolSessionToken: String = UUID.randomUUID().toString()
     private var statusServer: SmartPoolStatusServer? = null
+    private var snapshotHeartbeat: SubUpdateHeartbeat? = null
 
     val radarCountState = MutableStateFlow(0)
     val radarRunningState = MutableStateFlow(false)
@@ -249,6 +250,8 @@ object SmartPoolManager {
             try {
                 com.v2ray.ang.handler.NotificationManager.updateTitle("${SmartPoolConstants.SMART_POOL_REMARKS} → ${leader.profile.remarks}")
             } catch (_: Throwable) {}
+            // T6 (отчёт 53): смена лидера — новый снимок сессии для других процессов.
+            publishPoolSnapshot()
         }
         balancer = bal
 
@@ -285,6 +288,10 @@ object SmartPoolManager {
         sServer.routingSummary = SmartPoolRoutingPlan.statusSummary(profile.smartPoolRoutingPackIds)
         statusServer = sServer
 
+        // T6 (отчёт 53): сессия пула стала видна другим процессам (каскад обновления подписки).
+        publishPoolSnapshot()
+        startSnapshotHeartbeat()
+
         if (autoStart) {
             statusServer?.start()
             recruiter?.start()
@@ -294,7 +301,39 @@ object SmartPoolManager {
         return bal
     }
 
+    /**
+     * T6 (отчёт 53, дефект D1): снимок живой сессии пула в межпроцессное состояние
+     * (`:daemon` → UI/`:bg`). Токен сессии остаётся только в приватном MMKV приложения и
+     * никогда не пишется в логи. Балансировщик не штрафуется — только чтение.
+     */
+    private fun publishPoolSnapshot() {
+        val bal = balancer
+        if (bal == null) {
+            SubUpdateSharedState.clearPool()
+            return
+        }
+        val (user, token) = getPoolAuthCredentials()
+        val leader = bal.getCurrentLeader()
+        runCatching { SubUpdateSharedState.publishPool(user, token, leader?.localPort, leader?.profile?.remarks, getPoolUpdateCandidates()) }
+            .onFailure { LogUtil.w(SmartPoolConstants.TAG, "SmartPool: snapshot publish failed: ${it.javaClass.simpleName}") }
+    }
+
+    /** Такт `updatedAt` снимка, пока сессия жива: иначе снимок протух бы по TTL. */
+    private fun startSnapshotHeartbeat() {
+        snapshotHeartbeat?.stop()
+        if (!MmkvManager.isInitialized) return
+        val heartbeat = SubUpdateHeartbeat { publishPoolSnapshot() }
+        snapshotHeartbeat = heartbeat
+        heartbeat.start()
+    }
+
+    private fun stopSnapshotHeartbeat() {
+        snapshotHeartbeat?.stop()
+        snapshotHeartbeat = null
+    }
+
     fun stop() {
+        stopSnapshotHeartbeat()
         activeProfile = null
         currentLeaderRemarks = null
         autoUpdater?.stop()
@@ -308,6 +347,8 @@ object SmartPoolManager {
         balancer = null
         statusServer?.stop()
         statusServer = null
+        // T6 (отчёт 53): сессии нет — гасим снимок, чтобы другие процессы не считали пул живым.
+        SubUpdateSharedState.clearPool()
         LogUtil.i(SmartPoolConstants.TAG, "SmartPool: manager stopped")
     }
 

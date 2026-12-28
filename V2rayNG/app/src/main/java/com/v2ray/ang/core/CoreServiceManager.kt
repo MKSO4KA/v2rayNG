@@ -97,6 +97,8 @@ object CoreServiceManager {
         if (dialerAddr.isNotNullEmpty()) CoreNativeManager.reconcileBrowserDialer(dialerAddr)
         coreController.startLoop(result.content, tunFd)
         if (!isRunning()) error("Core failed to start")
+        // T6 (отчёт 53, D1): снимок «ядро запущено» для других процессов (каскад обновления подписки).
+        com.v2ray.ang.smartpool.CoreSharedStatePublisher.onCoreStarted()
         com.v2ray.ang.smartpool.SmartPoolManager.onCoreStarted()
         browserDialer?.stop()
         browserDialer = null
@@ -121,6 +123,8 @@ object CoreServiceManager {
             }
         }
         com.v2ray.ang.smartpool.SmartPoolManager.stop()
+        // T6 (отчёт 53, D1): ядро остановлено — снимок гасится, сердцебиение останавливается.
+        com.v2ray.ang.smartpool.CoreSharedStatePublisher.onCoreStopped()
         CoreNativeManager.reconcileBrowserDialer("")
         browserDialer?.stop()
         browserDialer = null

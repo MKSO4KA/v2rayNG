@@ -1,5 +1,6 @@
 package com.v2ray.ang.smartpool
 
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -321,5 +322,156 @@ class SubUpdateCascadeTest {
         assertFalse(SmartSubFetcher.isUsableSubscriptionPayload("404 not found"))
         assertFalse(SmartSubFetcher.isUsableSubscriptionPayload("ok"))
         assertFalse(SmartSubFetcher.isUsableSubscriptionPayload(""))
+    }
+
+    // ---------- T6 (отчёт 53, D1): каскад в UI-процессе читает межпроцессный снимок ----------
+
+    private fun installUiProcess(withSnapshot: Boolean, coreActive: Boolean = false) {
+        SubUpdateSharedState.installStore(InMemorySubUpdateStore())
+        if (withSnapshot) {
+            SubUpdateSharedState.publishPool(
+                user = SmartPoolConstants.INTERNAL_POOL_USER,
+                token = "session-token",
+                leaderPort = SmartPoolConstants.BASE_POOL_PORT,
+                leaderRemarks = "Leader",
+                nodes = listOf(
+                    SubUpdateNode("h-1", "Node-1", 30001, 50),
+                    SubUpdateNode("h-2", "Node-2", 30002, 80)
+                )
+            )
+        }
+        if (coreActive) SubUpdateSharedState.publishCore(active = true, socksPort = SmartPoolConstants.DISPATCHER_PORT)
+        // UI-процесс: ни ядра, ни балансировщика, ни пул-сессии в этом процессе нет.
+        SubUpdateProcessState.localCoreRunning = { false }
+        SubUpdateProcessState.localHasPoolSession = { false }
+        SubUpdateProcessState.localPoolCandidates = { emptyList() }
+        SubUpdateProcessState.localPoolAuth = { null }
+        SubUpdateProcessState.isPortListening = { false }
+    }
+
+    @AfterEach
+    fun tearDownSharedState() {
+        SubUpdateSharedState.reset()
+        SubUpdateProcessState.reset()
+        SubUpdateCycleRegistry.clear()
+    }
+
+    @Test
+    fun testUiProcessUsesPoolSnapshotAndNeverStartsEphemeral() {
+        installUiProcess(withSnapshot = true)
+        val triedPorts = mutableListOf<Int>()
+        var ephemeralCalled = false
+        var seenAuth: Pair<String, String>? = null
+        val cycle = SubUpdateCycle(11L, "sub-1")
+
+        val cascade = SubUpdateCascade(
+            directFetcher = { _, _ -> SubFetchAttempt(status = 404, body = "404 not found") },
+            profileFetcher = { _, _ -> SubFetchAttempt(error = "profile_off") },
+            poolNodesFetcher = { url, prof, c ->
+                seenAuth = SubUpdateProcessState.poolAuth()
+                SubUpdateViaNodes.fetch(
+                    url = url,
+                    profile = prof,
+                    cycle = c,
+                    candidates = SubUpdateProcessState.poolCandidates(),
+                    auth = seenAuth,
+                    getter = { _, _, port, _, _ ->
+                        triedPorts += port
+                        if (port == 30001) SubHttpResponse(null, null, SubNodeHttpFetcher.ERR_TIMEOUT)
+                        else SubHttpResponse(200, goodPayload, null)
+                    },
+                    isUsablePayload = { it.contains("vless://") },
+                    log = {},
+                    warn = {}
+                )
+            },
+            ephemeralFetcher = { _, _, _ ->
+                ephemeralCalled = true
+                SubFetchAttempt(status = 200, body = goodPayload, via = "ephemeral")
+            },
+            isCoreRunning = { SubUpdateProcessState.isCoreRunning() },
+            hasPoolSession = { SubUpdateProcessState.hasPoolSession() },
+            isUsablePayload = { it.contains("vless://") },
+            log = {},
+            warn = {}
+        )
+
+        val result = cascade.run("http://sub.example/x", MimicryProfile(), cycle)
+
+        assertTrue(SubUpdateProcessState.hasPoolSession(), "пул виден по снимку `:daemon`, а не по своим флагам")
+        assertTrue(result.accepted)
+        assertEquals("pool", result.via)
+        assertEquals(30002, result.viaPort)
+        assertEquals(listOf(30001, 30002), triedPorts, "перебор идёт по нодам живого пула (30001+)")
+        assertEquals(SmartPoolConstants.INTERNAL_POOL_USER to "session-token", seenAuth, "креды — из снимка")
+        assertFalse(ephemeralCalled, "при живой пул-сессии эфемерный пул на занятых портах не поднимается")
+    }
+
+    @Test
+    fun testExpiredPoolSnapshotAllowsEphemeral() {
+        installUiProcess(withSnapshot = false)
+        val now = System.currentTimeMillis()
+        SubUpdateSharedState.publishPool(
+            user = SmartPoolConstants.INTERNAL_POOL_USER,
+            token = "session-token",
+            leaderPort = 30001,
+            leaderRemarks = "Leader",
+            nodes = listOf(SubUpdateNode("h-1", "Node-1", 30001, 50)),
+            nowMs = now - SubUpdateSharedState.TTL_MS - 1_000
+        )
+        var ephemeralCalled = false
+        val cycle = SubUpdateCycle(12L, "sub-1")
+
+        val result = SubUpdateCascade(
+            directFetcher = { _, _ -> SubFetchAttempt(status = 404, body = "404 not found") },
+            profileFetcher = { _, _ -> SubFetchAttempt(error = "profile_off") },
+            poolNodesFetcher = { _, _, _ -> SubFetchAttempt(error = "no_pool") },
+            ephemeralFetcher = { _, _, _ ->
+                ephemeralCalled = true
+                SubFetchAttempt(status = 200, body = goodPayload, via = "ephemeral", viaRemarks = "Cold-1", viaPort = 30001)
+            },
+            isCoreRunning = { SubUpdateProcessState.isCoreRunning() },
+            hasPoolSession = { SubUpdateProcessState.hasPoolSession() },
+            isUsablePayload = { it.contains("vless://") },
+            log = {},
+            warn = {}
+        ).run("http://sub.example/x", MimicryProfile(), cycle)
+
+        assertFalse(SubUpdateProcessState.hasPoolSession(), "протухший снимок (мёртвый `:daemon`) не считается живым пулом")
+        assertTrue(ephemeralCalled, "без живого пула поведение прежнее — эфемерный пул допускается")
+        assertTrue(result.accepted)
+        assertEquals("ephemeral", result.via)
+    }
+
+    @Test
+    fun testCoreRunningFromSnapshotUsesProfileSocksOnce() {
+        installUiProcess(withSnapshot = false, coreActive = true)
+        var profileCalls = 0
+        var ephemeralCalled = false
+        val cycle = SubUpdateCycle(13L, "sub-1")
+
+        val result = SubUpdateCascade(
+            directFetcher = { _, _ -> SubFetchAttempt(status = 403, body = "forbidden") },
+            profileFetcher = { _, _ ->
+                profileCalls++
+                SubFetchAttempt(status = 200, body = goodPayload, via = "profile")
+            },
+            poolNodesFetcher = { _, _, _ -> SubFetchAttempt(error = "no_pool") },
+            ephemeralFetcher = { _, _, _ ->
+                ephemeralCalled = true
+                SubFetchAttempt(error = "ephemeral_none")
+            },
+            isCoreRunning = { SubUpdateProcessState.isCoreRunning() },
+            hasPoolSession = { SubUpdateProcessState.hasPoolSession() },
+            isUsablePayload = { it.contains("vless://") },
+            log = {},
+            warn = {}
+        ).run("http://sub.example/x", MimicryProfile(), cycle)
+
+        assertTrue(SubUpdateProcessState.isCoreRunning(), "ядро в `:daemon` видно по снимку")
+        assertEquals(1, profileCalls, "ядро с обычным профилем — ровно одна попытка через SOCKS 10808")
+        assertFalse(ephemeralCalled, "второе ядро поверх работающего не поднимаем")
+        assertTrue(result.accepted)
+        assertEquals("profile", result.via)
     }
 }

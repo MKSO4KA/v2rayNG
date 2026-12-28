@@ -40,60 +40,102 @@ object AngSubscriptionUpdater {
         if (!Utils.isValidUrl(url) || (!it.subscription.allowInsecureUrl && !Utils.isValidSubUrl(url))) {
             return SubscriptionUpdateResult(failureCount = 1)
         }
-        LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📥 [Подписка] Запрос обновления: '${it.subscription.remarks}' (URL: $url)")
-        var configText = runCatching {
-            com.v2ray.ang.smartpool.SmartSubFetcher.fetchRawContentWithCascade(
-                url,
-                profile = it.subscription.toMimicryProfile()
-            )
-        }.getOrDefault("")
+        // T6-6: единый цикл обновления для ВСЕХ триггеров (ручное меню/экран подписок, сервис,
+        // WorkManager, автообновление пула, импорт по схеме): ЧС нод живёт только внутри цикла.
+        return runWithCycle(it.guid, it.subscription.remarks) { cycle ->
+            LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📥 [Подписка] Запрос обновления: '${it.subscription.remarks}' (URL: $url)")
+            var configText = runCatching {
+                com.v2ray.ang.smartpool.SmartSubFetcher.fetchRawContentWithCascade(
+                    url,
+                    profile = it.subscription.toMimicryProfile(),
+                    subId = it.guid,
+                    cycle = cycle
+                )
+            }.getOrDefault("")
 
-        if (configText.isEmpty()) {
-            val req = UrlContentRequest(
-                url = url,
-                userAgent = it.subscription.userAgent,
-                requestHeaders = it.subscription.requestHeaders,
-                timeout = 15000,
-                httpPort = SettingsManager.getHttpPort(),
-                proxyUsername = SettingsManager.getSocksUsername(),
-                proxyPassword = SettingsManager.getSocksPassword()
-            )
-            configText = runCatching { HttpUtil.getUrlContentWithUserAgent(req) }.getOrDefault("")
-        }
-        if (configText.isEmpty()) {
-            LogUtil.w(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "❌ [Подписка] Не удалось получить контент для '${it.subscription.remarks}'")
-            return SubscriptionUpdateResult(failureCount = 1)
-        }
-
-        val count = parseConfigViaSub(configText, it.guid, false)
-        LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📋 [Подписка] Распарсено $count узлов для группы '${it.subscription.remarks}'")
-        captureRoutingPacks(configText, it.guid, it.subscription.remarks)
-        return if (count > 0) {
-            val serverGuids = MmkvManager.decodeServerList(it.guid)
-            val parsedNodes = serverGuids.mapNotNull { guid -> MmkvManager.decodeServerConfig(guid) }
-            val newHash = parsedNodes.map { node -> com.v2ray.ang.smartpool.SmartNodeHasher.computeNodeHash(node) }
-                .sorted().joinToString(",").let { joined -> com.v2ray.ang.smartpool.SmartPoolSubAutoUpdater.computeHash(joined) }
-            val oldHashKey = "sub_nodes_hash_${it.guid}"
-            val oldHash = MmkvManager.decodeSettingsString(oldHashKey)
-            if (oldHash != null && oldHash == newHash) {
-                LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "🔍 [Сверка хэша] Хэши всех ${parsedNodes.size} нод подписки '${it.subscription.remarks}' идентичны (${newHash.take(10)}...). Структурных изменений нет.")
-            } else {
-                LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "⚡ [Сверка хэша] Обнаружены изменения в составе нод '${it.subscription.remarks}'! Старый хэш: ${oldHash?.take(10) ?: "none"}, Новый: ${newHash.take(10)}...")
-                MmkvManager.encodeSettings(oldHashKey, newHash)
+            if (configText.isEmpty()) {
+                val req = UrlContentRequest(
+                    url = url,
+                    userAgent = it.subscription.userAgent,
+                    requestHeaders = it.subscription.requestHeaders,
+                    timeout = 15000,
+                    httpPort = SettingsManager.getHttpPort(),
+                    proxyUsername = SettingsManager.getSocksUsername(),
+                    proxyPassword = SettingsManager.getSocksPassword()
+                )
+                configText = runCatching { HttpUtil.getUrlContentWithUserAgent(req) }.getOrDefault("")
             }
-            com.v2ray.ang.smartpool.SmartPoolManager.onProxiesUpdated(it.guid)
-            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_GIST_AUTO_SYNC_ENABLED, true)) {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    com.v2ray.ang.smartpool.gist.GistSyncManager.syncAllFromGist()
+            if (configText.isEmpty()) {
+                LogUtil.w(
+                    com.v2ray.ang.smartpool.SmartPoolConstants.TAG,
+                    "❌ [Подписка] Не удалось получить контент для '${it.subscription.remarks}' " +
+                        "(цикл #${cycle.id}, попыток=${cycle.nodeAttempts} из ${cycle.nodeCandidates}, " +
+                        "нод в ЧС=${cycle.blacklistSize()}, причина=${cycle.lastFailure ?: "нет"})"
+                )
+                return SubscriptionUpdateResult(failureCount = 1)
+            }
+
+            val count = parseConfigViaSub(configText, it.guid, false)
+            LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📋 [Подписка] Распарсено $count узлов для группы '${it.subscription.remarks}'")
+            captureRoutingPacks(configText, it.guid, it.subscription.remarks)
+            return if (count > 0) {
+                val serverGuids = MmkvManager.decodeServerList(it.guid)
+                val parsedNodes = serverGuids.mapNotNull { guid -> MmkvManager.decodeServerConfig(guid) }
+                val newHash = parsedNodes.map { node -> com.v2ray.ang.smartpool.SmartNodeHasher.computeNodeHash(node) }
+                    .sorted().joinToString(",").let { joined -> com.v2ray.ang.smartpool.SmartPoolSubAutoUpdater.computeHash(joined) }
+                val oldHashKey = "sub_nodes_hash_${it.guid}"
+                val oldHash = MmkvManager.decodeSettingsString(oldHashKey)
+                if (oldHash != null && oldHash == newHash) {
+                    LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "🔍 [Сверка хэша] Хэши всех ${parsedNodes.size} нод подписки '${it.subscription.remarks}' идентичны (${newHash.take(10)}...). Структурных изменений нет.")
+                } else {
+                    LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "⚡ [Сверка хэша] Обнаружены изменения в составе нод '${it.subscription.remarks}'! Старый хэш: ${oldHash?.take(10) ?: "none"}, Новый: ${newHash.take(10)}...")
+                    MmkvManager.encodeSettings(oldHashKey, newHash)
                 }
+                LogUtil.i(
+                    com.v2ray.ang.smartpool.SmartPoolConstants.TAG,
+                    "✅ [SubUpdate] Подписка '${it.subscription.remarks}' получена через ${cycle.lastVia ?: "direct"} " +
+                        "с попытки ${cycle.attempts}; ЧС цикла #${cycle.id} (${cycle.blacklistSize()} нод) сброшена"
+                )
+                com.v2ray.ang.smartpool.SmartPoolManager.onProxiesUpdated(it.guid)
+                if (MmkvManager.decodeSettingsBool(AppConfig.PREF_GIST_AUTO_SYNC_ENABLED, true)) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        com.v2ray.ang.smartpool.gist.GistSyncManager.syncAllFromGist()
+                    }
+                }
+                it.subscription.lastUpdated = System.currentTimeMillis()
+                com.v2ray.ang.smartpool.SubscriptionUpdateCoordinator.markUpdated(it.guid)
+                MmkvManager.encodeSubscription(it.guid, it.subscription)
+                ensureAutoGroupPools(it.guid, it.subscription)
+                SubscriptionUpdateResult(configCount = count, successCount = 1)
+            } else {
+                // T6-7: 404/403-тело или 200 без единой ноды — это неуспех обновления.
+                LogUtil.w(
+                    com.v2ray.ang.smartpool.SmartPoolConstants.TAG,
+                    "❌ [SubUpdate] Подписка '${it.subscription.remarks}': обновление не получено, " +
+                        "попыток=${cycle.nodeAttempts} из ${cycle.nodeCandidates}, нод в ЧС=${cycle.blacklistSize()}, " +
+                        "последняя причина=${cycle.lastFailure ?: "payload без узлов"}"
+                )
+                SubscriptionUpdateResult(failureCount = 1)
             }
-            it.subscription.lastUpdated = System.currentTimeMillis()
-            com.v2ray.ang.smartpool.SubscriptionUpdateCoordinator.markUpdated(it.guid)
-            MmkvManager.encodeSubscription(it.guid, it.subscription)
-            ensureAutoGroupPools(it.guid, it.subscription)
-            SubscriptionUpdateResult(configCount = count, successCount = 1)
-        } else {
-            SubscriptionUpdateResult(failureCount = 1)
+        }
+    }
+
+    /**
+     * T6-6: единый вход цикла обновления подписки для ВСЕХ триггеров (ручное меню и экран
+     * подписок, сервис обновления, WorkManager, автообновление пула, импорт по URL-схеме).
+     * Цикл регистрируется на время работы [block] и удаляется в `finally` при любом исходе —
+     * ЧС нод не переезжает в следующий цикл и не пишется в MMKV.
+     */
+    inline fun <T> runWithCycle(guid: String, remarks: String, block: (com.v2ray.ang.smartpool.SubUpdateCycle) -> T): T {
+        val cycle = com.v2ray.ang.smartpool.SubUpdateCycleRegistry.start(guid)
+        LogUtil.i(
+            com.v2ray.ang.smartpool.SmartPoolConstants.TAG,
+            "🔄 [SubUpdate] Цикл #${cycle.id} подписка '$remarks': старт (tier=direct)"
+        )
+        try {
+            return block(cycle)
+        } finally {
+            com.v2ray.ang.smartpool.SubUpdateCycleRegistry.finish(guid, cycle)
         }
     }
 

@@ -144,6 +144,37 @@ object SmartPoolManager {
 
     fun getCurrentLeader(): SmartNodeState? = balancer?.getCurrentLeader()
 
+    /**
+     * T6-4: кандидаты на обновление подписки через ноды пула. Порядок: лидер → стендби по
+     * `latencyMs` → живые (`isAvailable()` и `latencyMs > 0`) → холодные (ещё не меряны/0 мс),
+     * без дублей по порту и не больше [SubUpdateLimits.MAX_NODE_ATTEMPTS] попыток.
+     * Только чтение: балансировщик не штрафуется (`penalize` не вызывается).
+     */
+    fun getPoolUpdateCandidates(limit: Int = SubUpdateLimits.MAX_NODE_ATTEMPTS): List<SubUpdateNode> {
+        val bal = balancer ?: return emptyList()
+        fun toNode(state: SmartNodeState) = SubUpdateNode(
+            key = state.hash,
+            remarks = state.profile.remarks.orEmpty(),
+            localPort = state.localPort,
+            latencyMs = state.latencyMs
+        )
+
+        val leader = bal.getCurrentLeader()?.let(::toNode)
+        val hotStates = bal.getHotNodes()
+        val hotPorts = hotStates.map { it.localPort }.toSet()
+        val hot = hotStates.filter { it.isAvailable() }.map(::toNode)
+        val allAvailable = bal.listAll().filter { it.localPort !in hotPorts && it.isAvailable() }
+        val alive = allAvailable.filter { it.latencyMs > 0 }.map(::toNode)
+        val cold = allAvailable.filter { it.latencyMs <= 0 }.map(::toNode)
+        return SubUpdateCandidates.plan(
+            leader = leader,
+            hot = hot,
+            alive = alive,
+            cold = cold,
+            limit = limit
+        )
+    }
+
     fun getNotificationTitle(defaultTitle: String): String {
         val remarks = currentLeaderRemarks
         if (!remarks.isNullOrBlank()) {

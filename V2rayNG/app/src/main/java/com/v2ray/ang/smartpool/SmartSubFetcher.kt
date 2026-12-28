@@ -18,10 +18,46 @@ import javax.crypto.spec.SecretKeySpec
 
 object SmartSubFetcher {
 
-    fun fetchRawContentWithCascade(subUrl: String, secret: String? = null, profile: MimicryProfile? = null): String {
+    /**
+     * Каскад получения сырого контента подписки.
+     *
+     * [subId] = null — legacy-путь (Gist и прочие несвязанные вызовы): direct → активное ядро →
+     * эфемерный пул, без перебора нод и без ЧС; единственное отличие от прежнего поведения —
+     * не-2xx ответ прямого уровня больше не считается успехом.
+     *
+     * [subId] != null — путь подписки (T6-3): direct (2xx + разбираемый payload) → ноды активного
+     * пула / SOCKS профиля → эфемерный пул, с ЧС на цикл [cycle].
+     */
+    fun fetchRawContentWithCascade(
+        subUrl: String,
+        secret: String? = null,
+        profile: MimicryProfile? = null,
+        subId: String? = null,
+        cycle: SubUpdateCycle? = null
+    ): String {
         val prof = profile ?: MimicryProfile()
-        // Уровень 1: Прямой запрос с мимикрией
-        var content = runCatching { fetchDirect(subUrl, prof) }.getOrNull()
+        var content = if (subId == null) {
+            fetchLegacyRawContent(subUrl, prof)
+        } else {
+            val activeCycle = cycle ?: SubUpdateCycleRegistry.current(subId) ?: SubUpdateCycle(0L, subId)
+            fetchViaSubUpdateCascade(subUrl, prof, activeCycle)
+        }
+        if (content.isBlank()) return ""
+
+        if (!secret.isNullOrBlank()) {
+            val decrypted = runCatching { decryptAesGcm(content, secret) }.getOrNull()
+            if (!decrypted.isNullOrBlank()) content = decrypted
+        }
+        return content
+    }
+
+    /** Legacy-каскад для вызовов без подписки (Gist): порядок уровней прежний, но не-2xx — отказ. */
+    private fun fetchLegacyRawContent(subUrl: String, prof: MimicryProfile): String {
+        var content: String? = runCatching { fetchDirectResponse(subUrl, prof) }
+            .getOrNull()
+            ?.takeIf { it.isSuccess }
+            ?.body
+            ?.takeIf { it.isNotBlank() }
 
         // Уровень 2: Через активное ядро (VPN или ProxyOnly), если оно уже запущено
         if (content.isNullOrBlank()) {
@@ -34,13 +70,74 @@ object SmartSubFetcher {
                 SmartEphemeralPoolRunner.fetchViaEphemeralPool(subUrl, prof)
             }
         }
-        if (content.isNullOrBlank()) return ""
+        return content.orEmpty()
+    }
 
-        if (!secret.isNullOrBlank()) {
-            val decrypted = runCatching { decryptAesGcm(content, secret) }.getOrNull()
-            if (!decrypted.isNullOrBlank()) content = decrypted
+    /** T6-3: каскад подписки с ЧС цикла и перебором нод (см. [SubUpdateCascade]). */
+    private fun fetchViaSubUpdateCascade(subUrl: String, prof: MimicryProfile, cycle: SubUpdateCycle): String {
+        val cascade = SubUpdateCascade(
+            directFetcher = { url, p -> fetchDirectAttempt(url, p) },
+            profileFetcher = { url, p -> fetchViaProfileSocksAttempt(url, p) },
+            poolNodesFetcher = { url, p, c -> fetchViaPoolNodesAttempt(url, p, c) },
+            ephemeralFetcher = { url, p, c -> fetchViaEphemeralAttempt(url, p, c) },
+            isCoreRunning = { com.v2ray.ang.core.CoreServiceManager.isRunning() },
+            hasPoolSession = { SmartPoolManager.getCurrentLeader() != null }
+        )
+        val attempt = cascade.run(subUrl, prof, cycle)
+        return if (attempt.accepted) attempt.body.orEmpty() else ""
+    }
+
+    private fun fetchDirectAttempt(url: String, prof: MimicryProfile): SubFetchAttempt {
+        val resp = fetchDirectResponse(url, prof)
+        return SubFetchAttempt(status = resp.status, body = resp.body, error = resp.error)
+    }
+
+    private fun fetchViaPoolNodesAttempt(url: String, prof: MimicryProfile, cycle: SubUpdateCycle): SubFetchAttempt {
+        val nodes = runCatching { SmartPoolManager.getPoolUpdateCandidates() }.getOrElse { emptyList() }
+        if (nodes.isEmpty()) return SubFetchAttempt(error = "no_pool")
+        val auth = runCatching { SmartPoolManager.getPoolAuthCredentials() }.getOrNull()
+        return SubUpdateViaNodes.fetch(url, prof, cycle, nodes, auth)
+    }
+
+    /** Ядро запущено обычным (не-пул) профилем: одна попытка через его SOCKS-инбаут 10808. */
+    private fun fetchViaProfileSocksAttempt(url: String, prof: MimicryProfile): SubFetchAttempt {
+        val socksPort = runCatching { com.v2ray.ang.handler.SettingsManager.getSocksPort() }
+            .getOrDefault(SmartPoolConstants.DISPATCHER_PORT)
+        return runCatching {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+            val client = OkHttpClient.Builder()
+                .proxy(proxy)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+            val req = Request.Builder()
+                .url(url)
+                .let { applyMimicryProfile(it, prof) }
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                val body = if (bytes.isEmpty()) "" else decompressBytes(bytes, resp.header("Content-Encoding"))
+                SubFetchAttempt(status = resp.code, body = body, via = SubUpdateCascade.VIA_PROFILE)
+            }
+        }.getOrElse {
+            SubFetchAttempt(error = it.javaClass.simpleName)
         }
-        return content
+    }
+
+    private fun fetchViaEphemeralAttempt(url: String, prof: MimicryProfile, cycle: SubUpdateCycle): SubFetchAttempt {
+        val content = kotlinx.coroutines.runBlocking {
+            SmartEphemeralPoolRunner.fetchViaEphemeralPool(url, prof, cycle)
+        }
+        if (content.isNullOrBlank()) return SubFetchAttempt(error = "ephemeral_none")
+        return SubFetchAttempt(status = 200, body = content, via = SubUpdateCascade.VIA_EPHEMERAL)
+    }
+
+    /** Критерий приёма payload: из него разбирается хотя бы одна нода (R9). Без телеметрии. */
+    fun isUsableSubscriptionPayload(content: String): Boolean {
+        if (content.isBlank()) return false
+        return runCatching { parseNodesFromPayload(content, logTelemetry = false).isNotEmpty() }.getOrDefault(false)
     }
 
     fun fetchWithTierCascade(subUrl: String, secret: String? = null, profile: MimicryProfile? = null): List<ProfileItem> {
@@ -341,7 +438,11 @@ object SmartSubFetcher {
         return config
     }
 
-    private fun fetchDirect(subUrl: String, prof: MimicryProfile): String {
+    /**
+     * Прямой запрос с мимикрией. Возвращает статус и тело: не-2xx — это провал уровня (раньше
+     * 404/403 с непустым телом считался успехом и «съедал» весь каскад, отчёт 48 §3).
+     */
+    private fun fetchDirectResponse(subUrl: String, prof: MimicryProfile): SubHttpResponse {
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
@@ -353,8 +454,9 @@ object SmartSubFetcher {
             .let { applyMimicryProfile(it, prof) }
             .build()
         return client.newCall(req).execute().use { resp ->
-            val bytes = resp.body?.bytes() ?: return@use ""
-            decompressIfNeeded(bytes, resp.header("Content-Encoding"))
+            val bytes = resp.body?.bytes() ?: ByteArray(0)
+            val body = if (bytes.isEmpty()) "" else decompressIfNeeded(bytes, resp.header("Content-Encoding"))
+            SubHttpResponse(resp.code, body, null)
         }
     }
 
@@ -378,6 +480,7 @@ object SmartSubFetcher {
                 .let { applyMimicryProfile(it, prof) }
                 .build()
             client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
                 val bytes = resp.body?.bytes() ?: return@use ""
                 decompressBytes(bytes, resp.header("Content-Encoding"))
             }

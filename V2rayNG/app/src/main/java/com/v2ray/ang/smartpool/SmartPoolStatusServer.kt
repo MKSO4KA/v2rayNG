@@ -195,7 +195,9 @@ class SmartPoolStatusServer(
                 "nativeHeapMb" to nativeHeap
             ),
             // T4-3: «сколько нод реально живых» — отделяет «ещё не мерили» от «мерили, не ответило».
-            "probe" to SmartPoolProbeStats.summary(allNodes)
+            "probe" to SmartPoolProbeStats.summary(allNodes),
+            // T6-9: аддитивная секция последнего цикла обновления подписки (старые ключи не меняются).
+            "subUpdate" to SubUpdateCycleRegistry.statusSnapshot()
         )
         routingSummary?.let { data["routing"] = it }
         return JsonUtil.toJson(data)

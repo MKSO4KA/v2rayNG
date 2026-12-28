@@ -3,43 +3,99 @@ package com.v2ray.ang.smartpool
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.core.CoreNativeManager
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.smartpool.crash.SmartPoolQuarantineManager
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.net.InetSocketAddress
-import java.net.Proxy
-import java.util.concurrent.TimeUnit
+import java.net.Socket
 
 /**
  * Уровень 3 каскада: скрытый запуск временного инстанса SmartPool (только прокси, без тумблера VPN)
- * для обновления подписки, если все прямые запросы заблокированы.
+ * для обновления подписки, когда ядро выключено и активной пул-сессии нет.
+ *
+ * T6-5 (отчёт 51): исправлено главное — попытки идут в порты нод 30001+ через
+ * [SubNodeHttpFetcher] с внутренней SOCKS-авторизацией [SmartPoolManager.getPoolAuthCredentials]
+ * (раньше — SOCKS без пароля в один порт 30001, D-5) и перебором нод, а не одной. Неудачная нода
+ * уходит в ЧС ТЕКУЩЕГО цикла обновления. Ядро поднимается ТОЛЬКО при выключенном основном
+ * (`coreActive()==false`) и отсутствии активной пул-сессии; `stopLoop()` — в `finally`.
  */
 object SmartEphemeralPoolRunner {
     private val ephemeralMutex = Mutex()
 
     fun isCoreActive(): Boolean = CoreServiceManager.isRunning()
 
-    suspend fun fetchViaEphemeralPool(subUrl: String, prof: MimicryProfile): String? {
-        if (isCoreActive()) return null
+    /** Сколько нод максимум поднимает эфемерный пул (не 256 — обновлению хватит 16). */
+    fun ephemeralLimit(candidatesCount: Int): Int =
+        candidatesCount.coerceAtLeast(0).coerceAtMost(SubUpdateLimits.MAX_EPHEMERAL_NODES)
+
+    suspend fun fetchViaEphemeralPool(subUrl: String, prof: MimicryProfile): String? =
+        fetchViaEphemeralPool(subUrl, prof, null)
+
+    suspend fun fetchViaEphemeralPool(subUrl: String, prof: MimicryProfile, cycle: SubUpdateCycle?): String? =
+        fetchWithDeps(
+            subUrl = subUrl,
+            prof = prof,
+            cycle = cycle,
+            coreActive = { isCoreActive() },
+            candidatesProvider = { SmartPoolManager.getValidPoolCandidates() }
+        )
+
+    /**
+     * Реализация с внедряемыми проверками: JVM-тесты подменяют [coreActive]/[candidatesProvider]
+     * и проверяют ранние выходы без запуска ядра и без Android.
+     */
+    internal suspend fun fetchWithDeps(
+        subUrl: String,
+        prof: MimicryProfile,
+        cycle: SubUpdateCycle?,
+        coreActive: () -> Boolean,
+        candidatesProvider: () -> List<ProfileItem>,
+        poolSessionActive: () -> Boolean = {
+            runCatching { SmartPoolManager.getCurrentLeader() != null }.getOrDefault(false)
+        }
+    ): String? {
+        if (coreActive()) return null
+        if (poolSessionActive()) {
+            LogUtil.d(SmartPoolConstants.TAG, "↩️ [EphemeralPool] Пул уже активен — скрытое ядро не поднимаем")
+            return null
+        }
 
         return ephemeralMutex.withLock {
-            if (isCoreActive()) return@withLock null
+            if (coreActive()) return@withLock null
 
-            val context = AngApplication.application
-            val candidates = SmartPoolManager.getValidPoolCandidates()
-            if (candidates.isEmpty()) {
+            val rawCandidates = candidatesProvider()
+            val limit = ephemeralLimit(rawCandidates.size)
+            if (limit <= 0) {
+                LogUtil.d(SmartPoolConstants.TAG, "⚠️ [EphemeralPool] Нет доступных кандидатов для временного пула")
+                return@withLock null
+            }
+            // Тот же порядок, что и в buildMultiInboundConfig: порт = BASE_POOL_PORT + индекс.
+            val ordered = SmartPoolNodeFilter.filterAndDeduplicate(rawCandidates)
+                .filterNot { SmartPoolQuarantineManager.isQuarantined(it) }
+                .take(limit)
+            if (ordered.isEmpty()) {
                 LogUtil.d(SmartPoolConstants.TAG, "⚠️ [EphemeralPool] Нет доступных кандидатов для временного пула")
                 return@withLock null
             }
 
-            LogUtil.i(SmartPoolConstants.TAG, "⚡ [EphemeralPool] Запуск скрытого SmartPool без VPN (${candidates.size} нод)... премиум уровень 3")
+            val activeCycle = cycle ?: SubUpdateCycle(0L, "ephemeral")
+            val deadline = minOf(
+                System.currentTimeMillis() + SubUpdateLimits.EPHEMERAL_DEADLINE_MS,
+                activeCycle.deadlineAtMs
+            )
+
+            LogUtil.i(
+                SmartPoolConstants.TAG,
+                "⚡ [EphemeralPool] Запуск скрытого SmartPool без VPN (${ordered.size} нод)..."
+            )
             var controller: CoreController? = null
             try {
+                val context = AngApplication.application
                 CoreNativeManager.initCoreEnv(context)
                 val dummyHandler = object : CoreCallbackHandler {
                     override fun startup(): Long = 0
@@ -49,48 +105,74 @@ object SmartEphemeralPoolRunner {
                 val ctrl = CoreNativeManager.newCoreController(dummyHandler)
                 controller = ctrl
 
-                val limit = SmartPoolConstants.STANDBY_CAPACITY.coerceAtLeast(candidates.size.coerceAtMost(SmartPoolConstants.DEFAULT_PORT_LIMIT))
-                val config = SmartPoolConfigBuilder.buildMultiInboundConfig(context, candidates, limit)
+                val config = SmartPoolConfigBuilder.buildMultiInboundConfig(context, ordered, limit)
                 val configJson = JsonUtil.toJson(config)
-                if (configJson.isNullOrBlank()) return@withLock null
-
-                ctrl.startLoop(configJson, 0)
-                if (!ctrl.isRunning) {
-                    LogUtil.w(SmartPoolConstants.TAG, "❌ [EphemeralPool] Не удалось запустить временное ядро")
+                if (configJson.isNullOrBlank()) {
+                    LogUtil.w(SmartPoolConstants.TAG, "❌ [EphemeralPool] Конфиг временного ядра пуст")
                     return@withLock null
                 }
 
-                Thread.sleep(200)
-
-                val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", SmartPoolConstants.BASE_POOL_PORT))
-                val client = OkHttpClient.Builder()
-                    .proxy(proxy)
-                    .connectTimeout(12, TimeUnit.SECONDS)
-                    .readTimeout(12, TimeUnit.SECONDS)
-                    .followRedirects(true)
-                    .followSslRedirects(true)
-                    .build()
-
-                val req = Request.Builder()
-                    .url(subUrl)
-                    .let { SmartSubFetcher.applyMimicryProfile(it, prof) }
-                    .build()
-
-                client.newCall(req).execute().use { resp ->
-                    val bodyBytes = resp.body.bytes()
-                    if (bodyBytes.isNotEmpty()) {
-                        LogUtil.i(SmartPoolConstants.TAG, "✅ [EphemeralPool] Подписка успешно получена через скрытый SmartPool (${bodyBytes.size} байт)")
-                        return@withLock SmartSubFetcher.decompressBytes(bodyBytes, resp.header("Content-Encoding"))
-                    }
+                ctrl.startLoop(configJson, 0)
+                if (!ctrl.isRunning) {
+                    LogUtil.w(
+                        SmartPoolConstants.TAG,
+                        "❌ [EphemeralPool] Не удалось запустить временное ядро (порт 10807/30001+ занят?)"
+                    )
+                    return@withLock null
                 }
+
+                if (!waitForPort(SmartPoolConstants.BASE_POOL_PORT, SubUpdateLimits.EPHEMERAL_START_WAIT_MS, deadline)) {
+                    LogUtil.w(
+                        SmartPoolConstants.TAG,
+                        "❌ [EphemeralPool] Временное ядро не открыло порт ${SmartPoolConstants.BASE_POOL_PORT} " +
+                            "за ${SubUpdateLimits.EPHEMERAL_START_WAIT_MS} мс"
+                    )
+                    return@withLock null
+                }
+
+                val auth = SmartPoolManager.getPoolAuthCredentials()
+                val nodes = ordered.mapIndexed { index, node ->
+                    SubUpdateNode(
+                        key = SmartNodeHasher.computeNodeHash(node),
+                        remarks = node.remarks.orEmpty(),
+                        localPort = SmartPoolConstants.BASE_POOL_PORT + index
+                    )
+                }
+                val attempt = SubUpdateViaNodes.fetch(
+                    url = subUrl,
+                    profile = prof,
+                    cycle = activeCycle,
+                    candidates = nodes,
+                    auth = auth,
+                    timeoutMs = SubUpdateLimits.ATTEMPT_TIMEOUT_MS,
+                    deadlineAtMs = deadline
+                )
+                if (attempt.accepted) return@withLock attempt.body
+                LogUtil.w(SmartPoolConstants.TAG, "❌ [EphemeralPool] Через скрытый пул подписку получить не удалось")
                 null
             } catch (e: Exception) {
-                LogUtil.e(SmartPoolConstants.TAG, "❌ [EphemeralPool] Ошибка загрузки через скрытый пул: ${e.message}")
+                LogUtil.e(SmartPoolConstants.TAG, "❌ [EphemeralPool] Ошибка загрузки через скрытый пул: ${e.javaClass.simpleName}")
                 null
             } finally {
                 runCatching { controller?.stopLoop() }
                 LogUtil.i(SmartPoolConstants.TAG, "⏹️ [EphemeralPool] Скрытый SmartPool завершил работу, порты закрыты")
             }
         }
+    }
+
+    /** Ждёт, пока временное ядро начнёт слушать порт ноды: TCP-connect раз в 100 мс до дедлайна. */
+    private fun waitForPort(port: Int, waitMs: Long, deadline: Long): Boolean {
+        val until = minOf(System.currentTimeMillis() + waitMs, deadline)
+        while (System.currentTimeMillis() < until) {
+            val ok = runCatching {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", port), 200)
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) return true
+            runCatching { Thread.sleep(100) }
+        }
+        return false
     }
 }

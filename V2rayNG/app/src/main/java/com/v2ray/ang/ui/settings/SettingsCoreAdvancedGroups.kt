@@ -23,11 +23,17 @@ fun CoreSettingsGroup(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
     var socksPort by rememberMmkvString(AppConfig.PREF_SOCKS_PORT, "")
     var remoteDns by rememberMmkvString(AppConfig.PREF_REMOTE_DNS, "")
     var domesticDns by rememberMmkvString(AppConfig.PREF_DOMESTIC_DNS, "")
+    var dnsParallelQuery by rememberMmkvBool(AppConfig.PREF_DNS_PARALLEL_QUERY, false)
+    var dnsServeStale by rememberMmkvBool(AppConfig.PREF_DNS_SERVE_STALE, false)
+    var dnsValidateRegion by rememberMmkvBool(AppConfig.PREF_DNS_VALIDATE_REGION, true)
 
     SettingsSwitchItem(stringResource(R.string.title_pref_sniffing_enabled), stringResource(R.string.summary_pref_sniffing_enabled), checked = sniffingEnabled, onCheckedChange = { sniffingEnabled = it })
     SettingsEditItem(stringResource(R.string.title_pref_socks_port), value = socksPort, keyboardNumber = true, onValueChanged = { socksPort = it })
     SettingsEditItem(stringResource(R.string.title_pref_remote_dns), value = remoteDns, onValueChanged = { remoteDns = it })
     SettingsEditItem(stringResource(R.string.title_pref_domestic_dns), value = domesticDns, onValueChanged = { domesticDns = it })
+    SettingsSwitchItem(stringResource(R.string.title_dns_parallel_query), stringResource(R.string.summary_dns_parallel_query), checked = dnsParallelQuery, onCheckedChange = { dnsParallelQuery = it })
+    SettingsSwitchItem(stringResource(R.string.title_dns_serve_stale), stringResource(R.string.summary_dns_serve_stale), checked = dnsServeStale, onCheckedChange = { dnsServeStale = it })
+    SettingsSwitchItem(stringResource(R.string.title_pref_dns_validate_region), stringResource(R.string.summary_pref_dns_validate_region), checked = dnsValidateRegion, onCheckedChange = { dnsValidateRegion = it })
 }
 
 @Composable

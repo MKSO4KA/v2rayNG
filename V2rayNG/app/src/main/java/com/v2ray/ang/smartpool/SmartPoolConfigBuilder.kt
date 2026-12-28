@@ -3,6 +3,7 @@ package com.v2ray.ang.smartpool
 import android.content.Context
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.CoreConfigDomainResolver
+import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreDirectSocks
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.dto.CoreConfigContext
@@ -145,14 +146,17 @@ object SmartPoolConfigBuilder {
 
         // Routing packs go below every in-3000X rule and above the private-IP rule: placed higher, a
         // domain rule of a pack would swallow the traffic of the pool ports and bypass the leader.
-        if (routingPacks.isNotEmpty()) {
+        // An app-scoped rule cannot be resolved to UIDs here, so it is dropped, never widened.
+        val appSafePacks = CoreConfigManager.sanitizeAppScopedRules(routingPacks)
+        if (appSafePacks.isNotEmpty()) {
             val lastInboundRule = v2rayConfig.routing.rules.indexOfLast { !it.inboundTag.isNullOrEmpty() }
             val insertAt = if (lastInboundRule >= 0) lastInboundRule + 1 else v2rayConfig.routing.rules.size
-            v2rayConfig.routing.rules.addAll(insertAt, routingPacks)
+            v2rayConfig.routing.rules.addAll(insertAt, appSafePacks)
         }
 
         v2rayConfig.outbounds.add(OutboundBean(protocol = "freedom", tag = "direct", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))
-        v2rayConfig.outbounds.add(OutboundBean(protocol = "blackhole", tag = "block", settings = OutboundBean.OutSettingsBean(), streamSettings = StreamSettingsBean()))
+        // block is a freedom outbound with a blocking firewall rule (upstream b925a50a), never blackhole
+        v2rayConfig.outbounds.add(CoreConfigManager.buildBlockOutbound(StreamSettingsBean()))
         v2rayConfig.routing.rules.add(RulesBean(outboundTag = AppConfig.TAG_DIRECT, ip = ArrayList(AppConfig.PRIVATE_IP_LIST)))
         addDirectSocksExit(v2rayConfig)
         // Domain resolution deferred asynchronously to Xray core via queryStrategy UseIPv4

@@ -52,6 +52,16 @@ object CoreConfigContextBuilder {
     }
 
     /**
+     * Region of the user's routing rulesets for the DNS region validation (upstream `5fa043e9`):
+     * the last two rulesets of the list must be a `geoip:<region>` / `geosite:<region>` pair with
+     * the same region. clean-core has no ruleset editor — the rules the config is built with are
+     * the only source, so a pair like that is the only way a region appears today.
+     */
+    internal fun calculateRoutingRegionForDns(
+        rules: List<com.v2ray.ang.dto.V2rayConfig.RoutingBean.RulesBean>?
+    ): String? = CoreConfigDnsBuilder.routingRegionFromRulesets(rules)
+
+    /**
      * Resolve one outbound target into a normalized outbound entry.
      *
      * Custom profiles are ignored at this stage and produce no entry.

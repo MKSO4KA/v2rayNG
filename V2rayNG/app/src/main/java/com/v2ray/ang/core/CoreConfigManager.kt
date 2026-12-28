@@ -58,8 +58,12 @@ object CoreConfigManager {
             buildOutbounds(spec, index == 0, existingTags, v2rayConfig)
         }
         configureRouting(v2rayConfig)
+        migrateBlockOutbound(v2rayConfig)
         CoreConfigDnsBuilder.configureFakeDns(v2rayConfig)
-        CoreConfigDnsBuilder.configureDns(v2rayConfig)
+        CoreConfigDnsBuilder.configureDns(
+            v2rayConfig,
+            routingRegion = CoreConfigContextBuilder.calculateRoutingRegionForDns(v2rayConfig.routing.rules)
+        )
         CoreConfigDnsBuilder.configureLocalDns(v2rayConfig)
         applySpeedDisabled(v2rayConfig)
         CoreConfigDomainResolver.resolveOutboundDomainsToHosts(v2rayConfig)
@@ -97,6 +101,68 @@ object CoreConfigManager {
         }
         if (TextUtils.isEmpty(assets)) error("Missing config template asset")
         return JsonUtil.fromJson(assets, V2rayConfig::class.java) ?: error("Failed to parse config template")
+    }
+
+    /**
+     * Turns one saved user routing rule into a routing rule of the config, resolving its app
+     * (process) scope (upstream `8bc76fc4`): `process` holds package names that [resolveUids]
+     * converts to UID entries. A rule whose packages resolve to nothing is dropped — removing
+     * only the process condition would apply its domain/IP/port constraints to every app.
+     */
+    internal fun buildUserRule(
+        rule: V2rayConfig.RoutingBean.RulesBean,
+        resolveUids: (List<String>) -> List<String>
+    ): V2rayConfig.RoutingBean.RulesBean? {
+        val packages = rule.process.orEmpty()
+        if (packages.isNotEmpty()) rule.process = resolveUids(packages).ifEmpty { return null }
+        return rule
+    }
+
+    /**
+     * clean-core routes by domain, IP and port only: it has no package→UID resolution, so an
+     * app-scoped rule can never match and must never be widened into a rule for every app.
+     */
+    internal fun sanitizeAppScopedRules(
+        rules: List<V2rayConfig.RoutingBean.RulesBean>
+    ): List<V2rayConfig.RoutingBean.RulesBean> = rules.mapNotNull { buildUserRule(it) { emptyList() } }
+
+    /**
+     * Shared DNS and LAN policy cannot distinguish apps (upstream `200225f7`): only a rule without
+     * an app condition may take part in it.
+     */
+    internal fun appliesToAllApps(rule: V2rayConfig.RoutingBean.RulesBean): Boolean = rule.process.isNullOrEmpty()
+
+    /**
+     * The `block` outbound is a `freedom` outbound with a blocking `firewall` rule (upstream
+     * `b925a50a`): a `blackhole` outbound is no longer produced. A template or an older config
+     * that still carries `blackhole` under [AppConfig.TAG_BLOCKED] is migrated in place, the
+     * rest of the outbound (streamSettings/sockopt) is kept.
+     */
+    internal fun migrateBlockOutbound(v2rayConfig: V2rayConfig) {
+        val index = v2rayConfig.outbounds.indexOfFirst { it.tag == AppConfig.TAG_BLOCKED }
+        if (index < 0) return
+        val existing = v2rayConfig.outbounds[index]
+        if (!existing.protocol.equals("blackhole", ignoreCase = true)) return
+        v2rayConfig.outbounds[index] = buildBlockOutbound(existing.streamSettings)
+    }
+
+    /** Single source of the blocking outbound for the profile template and the pool config. */
+    internal fun buildBlockOutbound(
+        streamSettings: com.v2ray.ang.dto.StreamSettingsBean? = null
+    ): V2rayConfig.OutboundBean {
+        return V2rayConfig.OutboundBean(
+            tag = AppConfig.TAG_BLOCKED,
+            protocol = AppConfig.PROTOCOL_FREEDOM,
+            settings = V2rayConfig.OutboundBean.OutSettingsBean(
+                firewall = listOf(
+                    V2rayConfig.OutboundBean.OutSettingsBean.FreedomFirewallBean(
+                        action = "block",
+                        reply = V2rayConfig.OutboundBean.OutSettingsBean.FreedomFirewallBean.ReplyBean(type = "http")
+                    )
+                )
+            ),
+            streamSettings = streamSettings
+        )
     }
 
     private fun applySpeedDisabled(v2rayConfig: V2rayConfig) {

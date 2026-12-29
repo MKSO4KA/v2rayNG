@@ -24,6 +24,13 @@ data class BackContext(
      * wherever the focus sits (a remote has no HOME key, so BACK is the only way out).
      */
     val isHomeScreen: Boolean = false,
+    /**
+     * The main screen was opened from the start screen ("Open app" button): the start
+     * screen is its parent (TV build, or the start-screen flag is on in the regular
+     * build). At the root of the main screen BACK then returns to the start screen
+     * instead of minimizing the task (T11, defect D1).
+     */
+    val canReturnHome: Boolean = false,
 )
 
 enum class BackAction {
@@ -38,6 +45,9 @@ enum class BackAction {
 
     /** Nothing left to close: leave the screen (`moveTaskToBack(false)`). */
     MoveTaskToBack,
+
+    /** Back to the start screen ("Open app" was used to get here). */
+    ReturnHome,
 }
 
 /**
@@ -45,12 +55,16 @@ enum class BackAction {
  * overlay -> drawer -> focus the triangle -> minimize the task.
  *
  * On the start screen (T11-б) the policy is one step: overlay -> minimize the task.
+ * On the main screen that was opened from the start screen ([BackContext.canReturnHome])
+ * the root step returns to the start screen, and a BACK on the start screen minimizes
+ * the task on the first press.
  */
 fun resolveBack(context: BackContext): BackAction = when {
     context.hasOverlay -> BackAction.CloseOverlay
     context.isDrawerOpen -> BackAction.CloseDrawer
     context.isHomeScreen -> BackAction.MoveTaskToBack
     !context.isFocusOnToggle -> BackAction.FocusToggle
+    context.canReturnHome -> BackAction.ReturnHome
     else -> BackAction.MoveTaskToBack
 }
 
@@ -65,17 +79,20 @@ class DpadBackController {
     var isDrawerOpen by mutableStateOf(false)
     var isFocusOnToggle by mutableStateOf(true)
     var isHomeScreen by mutableStateOf(false)
+    var canReturnHome by mutableStateOf(false)
 
     var onCloseOverlay: (() -> Unit)? = null
     var onCloseDrawer: (() -> Unit)? = null
     var onFocusToggle: (() -> Unit)? = null
     var onMoveTaskToBack: (() -> Unit)? = null
+    var onReturnHome: (() -> Unit)? = null
 
     fun context(): BackContext = BackContext(
         hasOverlay = hasOverlay,
         isDrawerOpen = isDrawerOpen,
         isFocusOnToggle = isFocusOnToggle,
         isHomeScreen = isHomeScreen,
+        canReturnHome = canReturnHome,
     )
 
     /** Resolves and performs the BACK action. Returns what was chosen. */
@@ -86,6 +103,7 @@ class DpadBackController {
             BackAction.CloseDrawer -> onCloseDrawer?.invoke()
             BackAction.FocusToggle -> onFocusToggle?.invoke()
             BackAction.MoveTaskToBack -> onMoveTaskToBack?.invoke()
+            BackAction.ReturnHome -> onReturnHome?.invoke()
         }
         return action
     }

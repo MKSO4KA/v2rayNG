@@ -142,4 +142,127 @@ class DpadBackPolicyTest {
         )
         assertEquals(false, BackContext().isHomeScreen)
     }
+
+    @Test
+    fun `main screen opened from the start screen returns home at the root`() {
+        // TV build and the start-screen flag: "Open app" opened the main screen on top of
+        // the start screen, so the root of the main screen goes back instead of leaving.
+        assertEquals(
+            BackAction.ReturnHome,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = true,
+                    isHomeScreen = false,
+                    canReturnHome = true,
+                )
+            )
+        )
+        // Focus still walks to the triangle first, as before.
+        assertEquals(
+            BackAction.FocusToggle,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = false,
+                    canReturnHome = true,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `return home keeps overlay and drawer first`() {
+        assertEquals(
+            BackAction.CloseOverlay,
+            resolveBack(
+                BackContext(
+                    hasOverlay = true,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = true,
+                    canReturnHome = true,
+                )
+            )
+        )
+        assertEquals(
+            BackAction.CloseDrawer,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = true,
+                    isFocusOnToggle = false,
+                    canReturnHome = true,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `start screen still minimizes on the first back when it can return home`() {
+        // The start screen is the parent: BACK there minimizes, not "returns home".
+        assertEquals(
+            BackAction.MoveTaskToBack,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = false,
+                    isHomeScreen = true,
+                    canReturnHome = true,
+                )
+            )
+        )
+        assertEquals(
+            BackAction.MoveTaskToBack,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = true,
+                    isHomeScreen = true,
+                    canReturnHome = true,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `return home is off by default so the regular build minimizes as before`() {
+        assertEquals(false, BackContext().canReturnHome)
+        assertEquals(
+            BackAction.MoveTaskToBack,
+            resolveBack(BackContext(hasOverlay = false, isDrawerOpen = false, isFocusOnToggle = true))
+        )
+    }
+
+    @Test
+    fun `controller performs the return home callback at the root of the main screen`() {
+        val controller = DpadBackController()
+        var returnedHome = 0
+        var minimized = 0
+        controller.onReturnHome = { returnedHome++ }
+        controller.onMoveTaskToBack = { minimized++ }
+        controller.canReturnHome = true
+
+        assertEquals(BackAction.ReturnHome, controller.handleBack())
+        assertEquals(1, returnedHome)
+        assertEquals(0, minimized)
+
+        // A drawer is still closed first, and the start screen still minimizes.
+        controller.isDrawerOpen = true
+        assertEquals(BackAction.CloseDrawer, controller.handleBack())
+        controller.isDrawerOpen = false
+        controller.canReturnHome = false
+        assertEquals(BackAction.MoveTaskToBack, controller.handleBack())
+        assertEquals(1, returnedHome)
+        assertEquals(1, minimized)
+
+        controller.isHomeScreen = true
+        controller.canReturnHome = true
+        assertEquals(BackAction.MoveTaskToBack, controller.handleBack())
+        assertEquals(2, minimized)
+        assertEquals(1, returnedHome)
+    }
 }

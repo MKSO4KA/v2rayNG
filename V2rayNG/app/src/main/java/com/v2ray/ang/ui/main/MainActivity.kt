@@ -11,7 +11,6 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,6 +67,13 @@ class MainActivity : HelperBaseComponentActivity() {
     /** SmartPool entries of the start screen; re-read on resume, never in the composition. */
     private var smartPoolProfiles by mutableStateOf<List<StoredProfile>>(emptyList())
 
+    /**
+     * "Open app" of the start screen: the regular screen is shown on top of it.
+     * In the TV build the start screen is the gate of both builds, so BACK on the root
+     * of the regular screen returns here (T11, defect D1).
+     */
+    private var openMainList by mutableStateOf(false)
+
 
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -104,7 +110,9 @@ class MainActivity : HelperBaseComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         dpadBack.onMoveTaskToBack = { moveTaskToBack(false) }
+        dpadBack.onReturnHome = { openMainList = false }
         homeScreenEnabled = HomeGate.isHomeScreenEnabled()
+        dpadBack.canReturnHome = BuildConfig.TV_BUILD || homeScreenEnabled
         mainViewModel.onAction(MainAction.Initialize)
         mainViewModel.setupGroupTab(true)
 
@@ -114,6 +122,7 @@ class MainActivity : HelperBaseComponentActivity() {
     override fun onResume() {
         super.onResume()
         homeScreenEnabled = HomeGate.isHomeScreenEnabled()
+        dpadBack.canReturnHome = BuildConfig.TV_BUILD || homeScreenEnabled
         lifecycleScope.launch(Dispatchers.IO) {
             val profiles = loadSmartPoolProfiles()
             withContext(Dispatchers.Main) { smartPoolProfiles = profiles }
@@ -124,12 +133,12 @@ class MainActivity : HelperBaseComponentActivity() {
     override fun ScreenContent() {
         BackHandler { dpadBack.handleBack() }
         val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
-        var openMainList by remember { mutableStateOf(false) }
         if (shouldShowHome(
-                homeScreenEnabled = homeScreenEnabled && !openMainList,
+                homeScreenEnabled = homeScreenEnabled,
                 hasOverlay = false,
                 isRunning = uiState.isRunning,
                 tvBuild = BuildConfig.TV_BUILD,
+                openMainList = openMainList,
             )
         ) {
             HomeScreen(

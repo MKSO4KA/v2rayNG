@@ -82,6 +82,130 @@ class HomeGateTest {
     }
 
     @Test
+    fun `open app hides the start screen in the tv build`() {
+        // Defect D1: the TV build kept the start screen no matter what "Open app" did.
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = true,
+                openMainList = true,
+            )
+        )
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = true,
+                tvBuild = true,
+                openMainList = true,
+            )
+        )
+        assertTrue(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = true,
+                openMainList = false,
+            )
+        )
+    }
+
+    @Test
+    fun `open app hides the start screen when the flag is on`() {
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = true,
+                hasOverlay = false,
+                isRunning = false,
+                openMainList = true,
+            )
+        )
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = true,
+                hasOverlay = false,
+                isRunning = true,
+                openMainList = true,
+            )
+        )
+        assertTrue(
+            shouldShowHome(
+                homeScreenEnabled = true,
+                hasOverlay = false,
+                isRunning = false,
+                openMainList = false,
+            )
+        )
+    }
+
+    @Test
+    fun `open app wins over an overlay in both builds`() {
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = true,
+                hasOverlay = true,
+                isRunning = false,
+                openMainList = true,
+            )
+        )
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = true,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = false,
+                openMainList = true,
+            )
+        )
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = true,
+                isRunning = false,
+                tvBuild = true,
+                openMainList = true,
+            )
+        )
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = true,
+                openMainList = true,
+            )
+        )
+    }
+
+    @Test
+    fun `open app defaults to off and the regular build without the flag stays on the main screen`() {
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = false,
+                openMainList = false,
+            )
+        )
+        assertTrue(
+            shouldShowHome(
+                homeScreenEnabled = true,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = false,
+                openMainList = false,
+            )
+        )
+        assertTrue(
+            shouldShowHome(homeScreenEnabled = true, hasOverlay = false, isRunning = false)
+        )
+    }
+
+    @Test
     fun `selector keeps only SmartPool profiles and their order`() {
         val options = smartPoolOptions(
             listOf(

@@ -20,13 +20,19 @@ enum class HomeGateScreen { Home, Main }
  * build, where it is always the start screen) and no overlay of the main screen is
  * open. [isRunning] does not change the screen: both states of the service are shown
  * on the start screen.
+ *
+ * [openMainList] is the "Open app" button of the start screen (T11, defect D1): once it
+ * is set, the regular screen is shown — in the TV build too, where [tvBuild] would
+ * otherwise always keep the start screen. `true` therefore always turns the start
+ * screen off.
  */
 fun shouldShowHome(
     homeScreenEnabled: Boolean,
     hasOverlay: Boolean,
     isRunning: Boolean,
     tvBuild: Boolean = false,
-): Boolean = (tvBuild || homeScreenEnabled) && !hasOverlay
+    openMainList: Boolean = false,
+): Boolean = !openMainList && (tvBuild || homeScreenEnabled) && !hasOverlay
 
 /** One entry of the SmartPool selector of the start screen (domain ID + label). */
 data class SmartPoolOption(val guid: String, val remarks: String)

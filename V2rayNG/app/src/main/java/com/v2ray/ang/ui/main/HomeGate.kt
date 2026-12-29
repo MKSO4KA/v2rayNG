@@ -16,6 +16,16 @@ import com.v2ray.ang.handler.MmkvManager
 enum class HomeGateScreen { Home, Main }
 
 /**
+ * Icon of the VPN toggle of the start screen (T11, owner: "как иконка Облака, а при
+ * включении — иконку щита"): a cloud while the service is off, a shield while it runs.
+ */
+enum class HomeVpnIcon { CLOUD, SHIELD }
+
+/** Pure mapping service state → home toggle icon. */
+fun homeVpnIcon(isRunning: Boolean): HomeVpnIcon =
+    if (isRunning) HomeVpnIcon.SHIELD else HomeVpnIcon.CLOUD
+
+/**
  * Pure gate: the start screen is shown when the owner enabled it (or this is the TV
  * build, where it is always the start screen) and no overlay of the main screen is
  * open. [isRunning] does not change the screen: both states of the service are shown

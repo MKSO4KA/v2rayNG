@@ -256,10 +256,12 @@
     <string name="title_pref_double_column_display">Профили в два столбца</string>
     <string name="summary_pref_double_column_display">Список профилей отображается двумя столбцами, что позволяет показать больше информации на экране</string>
     <string name="title_pref_home_screen">Стартовый экран для пульта</string>
-    <string name="summary_pref_home_screen">Первым показывает большой анимированный треугольник включения VPN и выбор SmartPool (удобно для пульта ТВ)</string>
+    <string name="summary_pref_home_screen">Первым показывает большую кнопку включения VPN (облако выключено / щит включено) и выбор SmartPool (удобно для пульта ТВ)</string>
     <string name="home_open_app">Открыть приложение</string>
     <string name="home_no_smart_pool">Профилей SmartPool пока нет</string>
     <string name="home_minimize">Свернуть приложение</string>
+    <string name="home_vpn_toggle_off">VPN выключен</string>
+    <string name="home_vpn_toggle_on">VPN включён</string>
 
     <string name="title_pref_group_all_display">Показывать вкладку «Все»</string>
     <string name="summary_pref_group_all_display">Вкладка, объединяющая профили из всех групп</string>

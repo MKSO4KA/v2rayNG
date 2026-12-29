@@ -155,6 +155,7 @@ object AppConfig {
     const val WIREGUARD_LOCAL_MTU = "1420"
     const val WIREGUARD_LOCAL_REMOTE_DNS = "1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
     const val LOOPBACK = "127.0.0.1"
+    const val ALL_INTERFACES = "0.0.0.0"
 
     /** Shared defaults for settings shown in the UI and consumed by config generation. */
     const val DEFAULT_SOCKS_ENABLE_UDP = true

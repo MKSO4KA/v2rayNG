@@ -1,7 +1,9 @@
 package com.v2ray.ang.smartpool
 
 import android.content.Context
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
+import com.v2ray.ang.core.CoreConfigInboundBuilder
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.enums.EConfigType
@@ -256,10 +258,17 @@ object SmartPoolManager {
         balancer = bal
 
         if (enableDispatcher) {
-            val disp = SmartPoolDispatcher(bal)
+            val listenHost = CoreConfigInboundBuilder.lanListenHost()
+            val disp = SmartPoolDispatcher(bal, listenHost = listenHost)
             dispatcher = disp
             disp.start()
-            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: dispatcher listening on 127.0.0.1:${SmartPoolConstants.DISPATCHER_PORT}")
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: dispatcher listening on $listenHost:${SmartPoolConstants.DISPATCHER_PORT}")
+            if (listenHost == AppConfig.ALL_INTERFACES) {
+                LogUtil.i(
+                    SmartPoolConstants.TAG,
+                    "SmartPool: LAN sharing on — socks listen=${AppConfig.ALL_INTERFACES} (${SmartPoolConstants.DISPATCHER_PORT})"
+                )
+            }
         }
 
         bal.getCurrentLeader()?.let { leader ->

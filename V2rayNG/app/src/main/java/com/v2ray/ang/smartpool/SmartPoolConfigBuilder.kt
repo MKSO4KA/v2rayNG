@@ -3,6 +3,7 @@ package com.v2ray.ang.smartpool
 import android.content.Context
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.CoreConfigDomainResolver
+import com.v2ray.ang.core.CoreConfigInboundBuilder
 import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreDirectSocks
 import com.v2ray.ang.core.CoreOutboundBuilder
@@ -181,8 +182,14 @@ object SmartPoolConfigBuilder {
         return v2rayConfig
     }
 
-    /** Local loopback exit on 127.0.0.1:10807 → direct-original, same contract as the regular profile path. */
-    private fun addDirectSocksExit(v2rayConfig: V2rayConfig) {
+    /**
+     * Local exit on 127.0.0.1:10807 (or 0.0.0.0 when the LAN sharing switch is on) → direct-original,
+     * same contract as the regular profile path.
+     */
+    internal fun addDirectSocksExit(
+        v2rayConfig: V2rayConfig,
+        listenHost: String = CoreConfigInboundBuilder.lanListenHost()
+    ) {
         val vpnMode = SettingsManager.isVpnMode()
         val localProxyEnabled = (vpnMode && SettingsManager.isUsingHevTun()) ||
             MmkvManager.decodeSettingsBool(AppConfig.PREF_ENABLE_LOCAL_PROXY, true)
@@ -193,7 +200,8 @@ object SmartPoolConfigBuilder {
                 v2rayConfig,
                 udpEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SOCKS_ENABLE_UDP, AppConfig.DEFAULT_SOCKS_ENABLE_UDP),
                 sniffEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SNIFFING_ENABLED, true) != false,
-                routeOnly = MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false)
+                routeOnly = MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false),
+                listenHost = listenHost
             )
             CoreDirectSocks.prependRule(v2rayConfig)
         } else if (vpnMode) {

@@ -1,5 +1,6 @@
 package com.v2ray.ang.smartpool
 
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.util.LogUtil
 import java.io.DataInputStream
 import java.io.InputStream
@@ -15,7 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class SmartPoolDispatcher(
     private val balancer: SmartPoolBalancer,
-    private val listenPort: Int = SmartPoolConstants.DISPATCHER_PORT
+    private val listenPort: Int = SmartPoolConstants.DISPATCHER_PORT,
+    internal val listenHost: String = AppConfig.LOOPBACK
 ) {
     private val isRunning = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -41,9 +43,9 @@ class SmartPoolDispatcher(
         try {
             val ss = ServerSocket()
             ss.reuseAddress = true
-            ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), listenPort), 256)
+            ss.bind(bindAddress(listenHost, listenPort), 256)
             serverSocket = ss
-            LogUtil.i(SmartPoolConstants.TAG, "SmartPoolDispatcher listening on 127.0.0.1:$listenPort")
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPoolDispatcher listening on $listenHost:$listenPort")
             while (isRunning.get()) {
                 val client = serverSocket?.accept() ?: break
                 activeSockets.add(client)
@@ -306,5 +308,11 @@ class SmartPoolDispatcher(
         } finally {
             SmartPoolBufferPool.release(buffer)
         }
+    }
+
+    companion object {
+        /** Bind address of the dispatcher listener; loopback unless LAN sharing is on. */
+        internal fun bindAddress(host: String, port: Int): InetSocketAddress =
+            InetSocketAddress(InetAddress.getByName(host), port)
     }
 }

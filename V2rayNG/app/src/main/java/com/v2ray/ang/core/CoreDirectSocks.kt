@@ -31,12 +31,17 @@ object CoreDirectSocks {
         candidatePort: Int = PORT
     ): Boolean = vpnMode && localProxyEnabled && socksPort != candidatePort && httpPort != candidatePort
 
-    fun buildInbound(udpEnabled: Boolean, sniffEnabled: Boolean, routeOnly: Boolean): V2rayConfig.InboundBean =
+    fun buildInbound(
+        udpEnabled: Boolean,
+        sniffEnabled: Boolean,
+        routeOnly: Boolean,
+        listenHost: String = AppConfig.LOOPBACK
+    ): V2rayConfig.InboundBean =
         V2rayConfig.InboundBean(
             tag = AppConfig.TAG_SOCKS_DIRECT,
             port = PORT,
             protocol = "socks",
-            listen = AppConfig.LOOPBACK,
+            listen = listenHost,
             settings = V2rayConfig.InboundBean.InSettingsBean(
                 auth = "noauth",
                 udp = udpEnabled,
@@ -74,7 +79,8 @@ object CoreDirectSocks {
         v2rayConfig: V2rayConfig,
         udpEnabled: Boolean,
         sniffEnabled: Boolean,
-        routeOnly: Boolean
+        routeOnly: Boolean,
+        listenHost: String = AppConfig.LOOPBACK
     ): Boolean {
         if (v2rayConfig.outbounds.none { it.tag == AppConfig.TAG_DIRECT_ORIGINAL }) {
             v2rayConfig.outbounds.add(buildOutbound())
@@ -88,10 +94,10 @@ object CoreDirectSocks {
             )
             return false
         }
-        v2rayConfig.inbounds.add(buildInbound(udpEnabled, sniffEnabled, routeOnly))
+        v2rayConfig.inbounds.add(buildInbound(udpEnabled, sniffEnabled, routeOnly, listenHost))
         LogUtil.i(
             SmartPoolConstants.TAG,
-            "SmartPool: direct socks 127.0.0.1:10807 → ${AppConfig.TAG_DIRECT_ORIGINAL} (udp=$udpEnabled, sniff=$sniffEnabled)"
+            "SmartPool: direct socks $listenHost:$PORT → ${AppConfig.TAG_DIRECT_ORIGINAL} (udp=$udpEnabled, sniff=$sniffEnabled)"
         )
         return true
     }

@@ -26,9 +26,16 @@ fun CoreSettingsGroup(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
     var dnsParallelQuery by rememberMmkvBool(AppConfig.PREF_DNS_PARALLEL_QUERY, false)
     var dnsServeStale by rememberMmkvBool(AppConfig.PREF_DNS_SERVE_STALE, false)
     var dnsValidateRegion by rememberMmkvBool(AppConfig.PREF_DNS_VALIDATE_REGION, true)
+    var mode by rememberMmkvString(AppConfig.PREF_MODE, AppConfig.VPN)
+    var useHevTun by rememberMmkvBool(AppConfig.PREF_USE_HEV_TUNNEL, true)
+    var localProxyEnabled by rememberMmkvBool(AppConfig.PREF_ENABLE_LOCAL_PROXY, true)
+    var proxySharing by rememberMmkvBool(AppConfig.PREF_PROXY_SHARING, false)
+    // Same rule as CoreConfigInboundBuilder: hev-TUN forces the local proxy on in VPN mode.
+    val effectiveLocalProxy = (mode == AppConfig.VPN && useHevTun) || localProxyEnabled
 
     SettingsSwitchItem(stringResource(R.string.title_pref_sniffing_enabled), stringResource(R.string.summary_pref_sniffing_enabled), checked = sniffingEnabled, onCheckedChange = { sniffingEnabled = it })
     SettingsEditItem(stringResource(R.string.title_pref_socks_port), value = socksPort, keyboardNumber = true, onValueChanged = { socksPort = it })
+    SettingsSwitchItem(stringResource(R.string.title_pref_proxy_sharing_enabled), stringResource(R.string.summary_pref_proxy_sharing_enabled), checked = proxySharing, enabled = effectiveLocalProxy, onCheckedChange = { proxySharing = it })
     SettingsEditItem(stringResource(R.string.title_pref_remote_dns), value = remoteDns, onValueChanged = { remoteDns = it })
     SettingsEditItem(stringResource(R.string.title_pref_domestic_dns), value = domesticDns, onValueChanged = { domesticDns = it })
     SettingsSwitchItem(stringResource(R.string.title_dns_parallel_query), stringResource(R.string.summary_dns_parallel_query), checked = dnsParallelQuery, onCheckedChange = { dnsParallelQuery = it })

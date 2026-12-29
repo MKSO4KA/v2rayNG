@@ -79,6 +79,32 @@ class DirectSocksInboundTest {
     }
 
     @Test
+    fun testListenHostDefaultsToLoopbackAndAcceptsLanAddress() {
+        val loopback = CoreDirectSocks.buildInbound(udpEnabled = true, sniffEnabled = true, routeOnly = false)
+        assertEquals(AppConfig.LOOPBACK, loopback.listen, "10807 must stay on loopback unless the LAN switch is on")
+        val lan = CoreDirectSocks.buildInbound(udpEnabled = true, sniffEnabled = true, routeOnly = false, listenHost = AppConfig.ALL_INTERFACES)
+        assertEquals("0.0.0.0", lan.listen)
+        assertEquals(10807, lan.port)
+        assertEquals("noauth", lan.settings?.auth, "opening 10807 must not change its auth contract (T1)")
+    }
+
+    @Test
+    fun testAddInboundAndOutboundCarriesLanListenHost() {
+        val config = minimalConfig()
+
+        assertTrue(CoreDirectSocks.addInboundAndOutbound(config, udpEnabled = true, sniffEnabled = true, routeOnly = false, listenHost = AppConfig.ALL_INTERFACES))
+        assertTrue(CoreDirectSocks.prependRule(config))
+
+        val inbound = config.inbounds.first { it.tag == AppConfig.TAG_SOCKS_DIRECT }
+        assertEquals(AppConfig.ALL_INTERFACES, inbound.listen)
+        assertEquals(10807, inbound.port)
+        assertEquals("noauth", inbound.settings?.auth)
+        assertTrue(config.outbounds.any { it.tag == AppConfig.TAG_DIRECT_ORIGINAL })
+        assertEquals(listOf(AppConfig.TAG_SOCKS_DIRECT), config.routing.rules.first().inboundTag)
+        assertEquals(AppConfig.TAG_DIRECT_ORIGINAL, config.routing.rules.first().outboundTag)
+    }
+
+    @Test
     fun testOutboundIsFreedomAsIs() {
         val outbound = CoreDirectSocks.buildOutbound()
 

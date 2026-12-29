@@ -13,7 +13,17 @@ import com.v2ray.ang.util.Utils
 object CoreConfigInboundBuilder {
     fun needTun(): Boolean = SettingsManager.isVpnMode() && !SettingsManager.isUsingHevTun()
 
-    fun configureInbounds(v2rayConfig: V2rayConfig) {
+    /**
+     * T9: single source of truth for the bind address of the locally exposed proxy ports
+     * (socks 10808, socks-10807, and the pool dispatcher on 10808). The "Allow connections
+     * from the LAN" switch (`PREF_PROXY_SHARING`, default off) opens them on all interfaces;
+     * otherwise they stay on loopback.
+     */
+    fun lanListenHost(
+        sharingEnabled: Boolean = MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING) == true
+    ): String = if (sharingEnabled) AppConfig.ALL_INTERFACES else AppConfig.LOOPBACK
+
+    fun configureInbounds(v2rayConfig: V2rayConfig, listenHost: String = lanListenHost()) {
         val vpn = SettingsManager.isVpnMode()
         val useHev = SettingsManager.isUsingHevTun()
         val forcedByHev = vpn && useHev
@@ -23,7 +33,7 @@ object CoreConfigInboundBuilder {
         val socksPassword = SettingsManager.getSocksPassword()
         val inbound1 = v2rayConfig.inbounds[0]
         if (inbound1.settings == null) inbound1.settings = V2rayConfig.InboundBean.InSettingsBean()
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING) != true) inbound1.listen = AppConfig.LOOPBACK
+        inbound1.listen = listenHost
         inbound1.port = socksPort
         val udpEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SOCKS_ENABLE_UDP, AppConfig.DEFAULT_SOCKS_ENABLE_UDP)
         inbound1.settings?.udp = udpEnabled
@@ -61,12 +71,18 @@ object CoreConfigInboundBuilder {
             inboundTun?.sniffing = inbound1.sniffing
         }
         val httpPort = SettingsManager.getHttpPort()
-        if (CoreDirectSocks.shouldEnable(vpn, enableLocalProxy, socksPort, httpPort)) {
+        val directSocks = CoreDirectSocks.shouldEnable(vpn, enableLocalProxy, socksPort, httpPort)
+        if (enableLocalProxy && listenHost == AppConfig.ALL_INTERFACES) {
+            val ports = if (directSocks) "10808/10807" else "10808"
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: LAN sharing on — socks listen=${AppConfig.ALL_INTERFACES} ($ports)")
+        }
+        if (directSocks) {
             CoreDirectSocks.addInboundAndOutbound(
                 v2rayConfig,
                 udpEnabled = udpEnabled,
                 sniffEnabled = sniffEnabled,
-                routeOnly = routeOnlyEnabled
+                routeOnly = routeOnlyEnabled,
+                listenHost = listenHost
             )
         } else if (vpn) {
             LogUtil.w(

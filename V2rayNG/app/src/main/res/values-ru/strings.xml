@@ -259,6 +259,7 @@
     <string name="summary_pref_home_screen">Первым показывает большой анимированный треугольник включения VPN и выбор SmartPool (удобно для пульта ТВ)</string>
     <string name="home_open_app">Открыть приложение</string>
     <string name="home_no_smart_pool">Профилей SmartPool пока нет</string>
+    <string name="home_minimize">Свернуть приложение</string>
 
     <string name="title_pref_group_all_display">Показывать вкладку «Все»</string>
     <string name="summary_pref_group_all_display">Вкладка, объединяющая профили из всех групп</string>
@@ -477,6 +478,8 @@
     <string name="title_nearby_share">Синхронизация через Nearby</string>
     <string name="nearby_send">Отправить настройки</string>
     <string name="nearby_receive">Получить настройки (сканировать QR)</string>
+    <string name="nearby_share_gist">Передавать конфиги Gist</string>
+    <string name="nearby_share_gist_summary">Включать в пакет ссылки Gist (правила, пул, чёрный список)</string>
     <string name="nearby_status_idle">Статус: ожидание</string>
     <string name="nearby_status_preparing">Сборка пакета…</string>
     <string name="nearby_status_advertising">Ожидание второго устройства…</string>

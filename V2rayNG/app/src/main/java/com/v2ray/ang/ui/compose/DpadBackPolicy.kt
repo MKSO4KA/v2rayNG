@@ -18,6 +18,12 @@ data class BackContext(
     val isDrawerOpen: Boolean = false,
     /** Keyboard/D-pad focus currently sits on the VPN toggle ("triangle"). */
     val isFocusOnToggle: Boolean = true,
+    /**
+     * The start screen ([com.v2ray.ang.ui.main.HomeScreen]) is shown. It has no drawer
+     * and no two-step policy: with nothing to close, BACK minimizes the task right away,
+     * wherever the focus sits (a remote has no HOME key, so BACK is the only way out).
+     */
+    val isHomeScreen: Boolean = false,
 )
 
 enum class BackAction {
@@ -37,10 +43,13 @@ enum class BackAction {
 /**
  * Two-step BACK policy of the main screen (owner decision Q-1):
  * overlay -> drawer -> focus the triangle -> minimize the task.
+ *
+ * On the start screen (T11-б) the policy is one step: overlay -> minimize the task.
  */
 fun resolveBack(context: BackContext): BackAction = when {
     context.hasOverlay -> BackAction.CloseOverlay
     context.isDrawerOpen -> BackAction.CloseDrawer
+    context.isHomeScreen -> BackAction.MoveTaskToBack
     !context.isFocusOnToggle -> BackAction.FocusToggle
     else -> BackAction.MoveTaskToBack
 }
@@ -55,6 +64,7 @@ class DpadBackController {
     var hasOverlay by mutableStateOf(false)
     var isDrawerOpen by mutableStateOf(false)
     var isFocusOnToggle by mutableStateOf(true)
+    var isHomeScreen by mutableStateOf(false)
 
     var onCloseOverlay: (() -> Unit)? = null
     var onCloseDrawer: (() -> Unit)? = null
@@ -65,6 +75,7 @@ class DpadBackController {
         hasOverlay = hasOverlay,
         isDrawerOpen = isDrawerOpen,
         isFocusOnToggle = isFocusOnToggle,
+        isHomeScreen = isHomeScreen,
     )
 
     /** Resolves and performs the BACK action. Returns what was chosen. */

@@ -109,6 +109,12 @@ data class NearbySharingState(
     val preview: NearbyImportPreview? = null,
     val report: NearbyPackageImporter.Result? = null,
     val failure: NearbyFailure? = null,
+    /**
+     * The "Share Gist configs" toggle of the screen (T11-б): whether the outgoing package
+     * carries the Gist settings. Off by default, which is the package `master` sent (no
+     * settings at all); `NearbyGistFilter` decides what the toggle includes.
+     */
+    val shareGistConfigs: Boolean = false,
 )
 
 /**

@@ -51,16 +51,27 @@ class NearbySharingViewModel(application: Application) : BaseViewModel(applicati
      * scan. Returns the bytes to send, or `null` when [NearbySharingState.failure] says why not.
      */
     suspend fun prepareOutgoing(): ByteArray? = withContext(Dispatchers.IO) {
+        val includeGist = _state.value.shareGistConfigs
         val token = NearbyPairingToken.generate()
         _state.value = NearbySharingState(
             role = NearbyRole.Sender,
             stage = NearbyStage.Preparing,
             pairingToken = token,
+            shareGistConfigs = includeGist,
         )
 
         var failure: NearbyFailure? = null
         val bytes = runCatching {
-            val dto = NearbyPackageImporter.collect()
+            // The package carries Gist settings only while the screen's toggle is on
+            // (T11-б); with it off the settings map stays empty, as it always was.
+            val dto = NearbyPackageImporter.collect()?.let { collected ->
+                collected.copy(
+                    settings = NearbyGistFilter.outgoingSettings(
+                        NearbyGistFilter.loadLocalGistSettings(),
+                        includeGist,
+                    )
+                )
+            }
             when {
                 dto == null -> {
                     failure = NearbyFailure.PackagingFailed
@@ -212,6 +223,11 @@ class NearbySharingViewModel(application: Application) : BaseViewModel(applicati
         incoming = null
         outgoing = null
         _state.value = NearbySharingState()
+    }
+
+    /** The "Share Gist configs" toggle: whether the outgoing package carries the Gist settings. */
+    fun setShareGistConfigs(enabled: Boolean) {
+        _state.update { it.copy(shareGistConfigs = enabled) }
     }
 
     /**

@@ -30,9 +30,52 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 SERIAL = os.environ.get("V2RAYNG_UI_SERIAL", "ca8fcf7")
 ADB = os.environ.get("V2RAYNG_UI_ADB", r"E:\Android\Sdk\platform-tools\adb.exe")
 
-TARGET = "com.v2ray.ang.fdroid"           # the only allowed package (debug/fdroid build)
+DEFAULT_TARGET = "com.v2ray.ang.fdroid"   # default target build (debug/fdroid)
+TV_TARGET = "com.v2ray.ang.tv"            # TV build (product flavor tv, T11-б)
+ALLOWED_TARGETS = (DEFAULT_TARGET, TV_TARGET)
+TARGET_ENV = "APP_UI_TARGET"              # APP_UI_TARGET=com.v2ray.ang.tv selects the TV build
 MAIN = "com.v2ray.ang.ui.main.MainActivity"
 FORBIDDEN_PACKAGES = ("com.v2ray.ang",)   # release package: never allowed, no override
+
+
+def resolve_target(value: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+    """Pick the target package: two builds are allowed, the release package never.
+
+    ``value`` is an explicit choice (CLI ``--target``, MCP ``target``); without it the
+    ``APP_UI_TARGET`` environment variable is read, and without that the fdroid build.
+    Returns ``(target, error)``; on an error the target is ``None``.
+    """
+    if value is None:
+        value = os.environ.get(TARGET_ENV)
+    candidate = (value or "").strip()
+    if not candidate:
+        return DEFAULT_TARGET, None
+    if candidate in FORBIDDEN_PACKAGES:
+        return None, "dangerous_package: %s is the release build and is never allowed" % candidate
+    if candidate not in ALLOWED_TARGETS:
+        return None, "bad_args: unknown target package %s (allowed: %s)" % (
+            candidate, ", ".join(ALLOWED_TARGETS))
+    return candidate, None
+
+
+#: Package the harness guards on and starts; switched by :func:`set_target` only.
+TARGET = DEFAULT_TARGET
+#: Error left by an APP_UI_TARGET value that names a forbidden or unknown package.
+TARGET_BOOT_ERROR: Optional[str] = None
+
+
+def set_target(value: Optional[str] = None) -> Optional[str]:
+    """Set the module-wide target package. Returns ``None`` or an error reason."""
+    global TARGET, TARGET_BOOT_ERROR
+    target, err = resolve_target(value)
+    if err is not None:
+        return err
+    TARGET = target or DEFAULT_TARGET
+    TARGET_BOOT_ERROR = None
+    return None
+
+
+TARGET_BOOT_ERROR = set_target(os.environ.get(TARGET_ENV))
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 JOURNAL = os.environ.get(
@@ -346,6 +389,7 @@ def journal(tool: str, args: Dict[str, Any], foreground_before: Optional[str] = 
         "tool": tool,
         "args": redact_value("", dict(args or {})),
         "serial": SERIAL,
+        "target": TARGET,
         "foreground_before": foreground_before,
         "foreground_after": foreground_after,
         "ok": bool(ok),
@@ -378,6 +422,10 @@ def _finish(tool: str, args: Dict[str, Any], result: Dict[str, Any],
 # --------------------------------------------------------------------------- #
 def guard(state: Dict[str, Any]) -> Tuple[bool, str]:
     """The single invariant: may a mutating command run right now?"""
+    if TARGET_BOOT_ERROR:
+        return False, TARGET_BOOT_ERROR
+    if TARGET in FORBIDDEN_PACKAGES or TARGET not in ALLOWED_TARGETS:
+        return False, "dangerous_package: %s is not an allowed target" % TARGET
     if not state.get("online"):
         err = state.get("error") or "device_offline"
         if err.startswith("adb_"):
@@ -406,12 +454,15 @@ def status() -> Dict[str, Any]:
     """Read-only state of the device: who owns the screen and may we tap."""
     res: Dict[str, Any] = {
         "ok": False, "serial": SERIAL, "online": False, "device_state": None,
+        "target": TARGET,
         "wakefulness": None, "keyguard": None, "foreground": None,
         "foreground_activity": None, "focus_window": None, "focus_pkg": None,
         "focused_app_pkg": None, "our_pid": None,
         "screen": {"physical": None, "override": None},
         "is_target": False, "safe_to_tap": False,
     }
+    if TARGET_BOOT_ERROR:
+        res["target_error"] = TARGET_BOOT_ERROR
     dev = run_adb(["devices"], SHORT_TIMEOUT)
     if dev.rc == -1:
         res["error"] = "adb_unavailable"
@@ -970,6 +1021,9 @@ def _selector_from_args(ns: argparse.Namespace) -> Dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(prog="app_ui.py", description="Safe UI harness for %s" % TARGET)
     p.add_argument("--serial", default=None, help="adb serial (default %s)" % SERIAL)
+    p.add_argument("--target", default=None,
+                   help="target package: %s (default) or %s; the same as %s" % (
+                       DEFAULT_TARGET, TV_TARGET, TARGET_ENV))
     p.add_argument("--simple", action="store_true", help="human readable output")
     sub = p.add_subparsers(dest="cmd")
 
@@ -1020,6 +1074,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if ns.serial:
         SERIAL = ns.serial
     cmd = ns.cmd or "status"
+    if ns.target is not None:
+        target_err = set_target(ns.target)
+        if target_err is not None:
+            sys.stderr.write("app_ui.py: %s\n" % target_err)
+            sys.stdout.write(json.dumps(
+                {"ok": False, "tool": cmd, "error": target_err,
+                 "detail": "target package rejected; no command was sent",
+                 "target": ns.target}, ensure_ascii=False) + "\n")
+            return 3
     if cmd == "status":
         result = app_status()
     elif cmd == "focus":

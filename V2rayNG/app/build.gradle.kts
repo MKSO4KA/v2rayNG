@@ -55,10 +55,18 @@ android {
             dimension = "distribution"
             applicationIdSuffix = ".fdroid"
             buildConfigField("String", "DISTRIBUTION", "\"F-Droid\"")
+            buildConfigField("boolean", "TV_BUILD", "false")
         }
         create("playstore") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"Play Store\"")
+            buildConfigField("boolean", "TV_BUILD", "false")
+        }
+        create("tv") {
+            dimension = "distribution"
+            applicationIdSuffix = ".tv"
+            buildConfigField("String", "DISTRIBUTION", "\"TV\"")
+            buildConfigField("boolean", "TV_BUILD", "true")
         }
     }
 

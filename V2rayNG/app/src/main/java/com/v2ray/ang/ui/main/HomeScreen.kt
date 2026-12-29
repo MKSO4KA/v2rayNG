@@ -69,6 +69,7 @@ fun HomeScreen(
     onToggleService: () -> Unit,
     onSelectServer: (String) -> Unit,
     onOpenApp: () -> Unit,
+    onMinimize: () -> Unit,
 ) {
     val isDarkTheme = LocalDarkTheme.current
     val triangleFocusRequester = remember { FocusRequester() }
@@ -77,6 +78,8 @@ fun HomeScreen(
     SideEffect {
         dpadBack.hasOverlay = false
         dpadBack.isDrawerOpen = false
+        // BACK on this screen minimizes the task on the first press (no HOME key on a remote).
+        dpadBack.isHomeScreen = true
         dpadBack.onFocusToggle = { runCatching { triangleFocusRequester.requestFocus() } }
     }
 
@@ -140,6 +143,14 @@ fun HomeScreen(
                     .dpadFocusRing()
             ) {
                 Text(stringResource(R.string.home_open_app))
+            }
+            OutlinedButton(
+                onClick = onMinimize,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .dpadFocusRing()
+            ) {
+                Text(stringResource(R.string.home_minimize))
             }
         }
     }
@@ -234,7 +245,8 @@ private fun HomePoolRow(
     val container = if (selected) MaterialTheme.colorScheme.secondaryContainer
     else Color.Transparent
     Text(
-        text = remarks,
+        // The mark makes the current pool visible to a remote user and in a UI dump.
+        text = if (selected) "\u2713 $remarks" else remarks,
         style = MaterialTheme.typography.bodyLarge,
         color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
         else MaterialTheme.colorScheme.onSurface,

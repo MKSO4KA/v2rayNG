@@ -254,6 +254,7 @@
     <string name="summary_pref_home_screen">Show a big animated switch and a SmartPool selector as the first screen (useful for a TV remote).</string>
     <string name="home_open_app">Open application</string>
     <string name="home_no_smart_pool">No SmartPool profiles yet</string>
+    <string name="home_minimize">Minimize application</string>
 
     <string name="title_pref_group_all_display">Show an "All" group tab</string>
     <string name="summary_pref_group_all_display">Combine profiles from every subscription group in one tab.</string>
@@ -495,6 +496,8 @@
     <string name="title_nearby_share">Nearby Share Sync</string>
     <string name="nearby_send">Send settings</string>
     <string name="nearby_receive">Receive settings (scan QR)</string>
+    <string name="nearby_share_gist">Share Gist configs</string>
+    <string name="nearby_share_gist_summary">Include Gist links (rules, pool, blacklist) in the package</string>
     <string name="nearby_status_idle">Status: idle</string>
     <string name="nearby_status_preparing">Packaging this device…</string>
     <string name="nearby_status_advertising">Waiting for the other device…</string>

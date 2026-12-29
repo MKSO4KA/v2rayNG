@@ -3,7 +3,10 @@
 """Stdio MCP server ``v2rayng_ui`` — thin wrapper over the app_ui core.
 
 Every tool goes through app_ui (same guards): a mutating tool refuses unless the
-foreground package is exactly ``com.v2ray.ang.fdroid``, the screen is awake and
+foreground package is exactly the target build — ``com.v2ray.ang.fdroid`` by default,
+``com.v2ray.ang.tv`` for the TV build (environment ``APP_UI_TARGET=com.v2ray.ang.tv``
+or the per-call ``target`` argument); the release package ``com.v2ray.ang`` is never
+accepted — the screen is awake and
 there is no keyguard.  stdout carries JSON-RPC only; all log lines go to
 stderr (a single stray print breaks the Coddy connection).
 
@@ -33,6 +36,11 @@ SERVER_INFO = {"name": SERVER_NAME, "version": SERVER_VERSION}
 _LOCK = threading.Lock()
 
 GUARD_NOTE = "guard: foreground == com.v2ray.ang.fdroid, screen Awake, no keyguard"
+
+TARGET_NOTE = (
+    "target package: com.v2ray.ang.fdroid (default) or com.v2ray.ang.tv (TV build); "
+    "set APP_UI_TARGET or pass target=\"com.v2ray.ang.tv\"; com.v2ray.ang (release) is never allowed"
+)
 
 _SELECTOR_PROPS = {
     "text": {"type": "string", "description": "exact node text"},
@@ -250,6 +258,24 @@ HANDLERS = {
 }
 
 
+def apply_target(arguments: dict) -> dict:
+    """Honour an optional per-call ``arguments.target``; returns an error result or {}.
+
+    Existing callers pass no target and keep working: the module-wide target stays the
+    one chosen by ``APP_UI_TARGET`` (fdroid when the variable is unset).
+    """
+    if not isinstance(arguments, dict):
+        return {}
+    target = arguments.pop("target", None)
+    if target in (None, ""):
+        return {}
+    err = app_ui.set_target(str(target))
+    if err is None:
+        return {}
+    return {"ok": False, "tool": "target", "error": err, "target": str(target),
+            "detail": "target package rejected; no command was sent"}
+
+
 # --------------------------------------------------------------------------- #
 # Transport (stdout = JSON-RPC only)
 # --------------------------------------------------------------------------- #
@@ -313,7 +339,11 @@ def handle(message: dict) -> None:
             return
         try:
             with _LOCK:
-                result = handler(arguments)
+                target_error = apply_target(arguments)
+                if target_error:
+                    result = target_error
+                else:
+                    result = handler(arguments)
             text = json.dumps(result, ensure_ascii=False)
             if result.get("ok") is False:
                 log("tool %s -> ok:false error=%s" % (name, result.get("error")))
@@ -333,7 +363,7 @@ def handle(message: dict) -> None:
 
 
 def main() -> int:
-    log("started (serial=%s, adb=%s)" % (app_ui.SERIAL, app_ui.ADB))
+    log("started (serial=%s, adb=%s, target=%s)" % (app_ui.SERIAL, app_ui.ADB, app_ui.TARGET))
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:

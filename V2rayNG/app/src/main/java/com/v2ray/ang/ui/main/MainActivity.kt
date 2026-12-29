@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -64,6 +65,9 @@ class MainActivity : HelperBaseComponentActivity() {
     /** Start screen for the remote (T11-8), re-read from MMKV whenever the activity resumes. */
     private var homeScreenEnabled by mutableStateOf(false)
 
+    /** SmartPool entries of the start screen; re-read on resume, never in the composition. */
+    private var smartPoolProfiles by mutableStateOf<List<StoredProfile>>(emptyList())
+
 
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -110,6 +114,10 @@ class MainActivity : HelperBaseComponentActivity() {
     override fun onResume() {
         super.onResume()
         homeScreenEnabled = HomeGate.isHomeScreenEnabled()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val profiles = loadSmartPoolProfiles()
+            withContext(Dispatchers.Main) { smartPoolProfiles = profiles }
+        }
     }
 
     @Composable
@@ -117,17 +125,23 @@ class MainActivity : HelperBaseComponentActivity() {
         BackHandler { dpadBack.handleBack() }
         val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
         var openMainList by remember { mutableStateOf(false) }
-        if (shouldShowHome(homeScreenEnabled && !openMainList, hasOverlay = false, isRunning = uiState.isRunning)) {
-            val profiles = remember { loadSmartPoolProfiles() }
+        if (shouldShowHome(
+                homeScreenEnabled = homeScreenEnabled && !openMainList,
+                hasOverlay = false,
+                isRunning = uiState.isRunning,
+                tvBuild = BuildConfig.TV_BUILD,
+            )
+        ) {
             HomeScreen(
                 isRunning = uiState.isRunning,
                 statusText = mainViewModel.formatStatus(uiState.status),
                 selectedGuid = uiState.selectedGuid,
-                profiles = profiles,
+                profiles = smartPoolProfiles,
                 dpadBack = dpadBack,
                 onToggleService = { handleFabAction() },
                 onSelectServer = { guid -> setSelectServer(guid) },
                 onOpenApp = { openMainList = true },
+                onMinimize = { moveTaskToBack(true) },
             )
         } else {
             MainScreen(

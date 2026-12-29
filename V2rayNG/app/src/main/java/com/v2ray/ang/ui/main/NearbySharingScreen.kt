@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.main
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,12 +16,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -29,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+import com.v2ray.ang.ui.compose.dpadFocusRing
 import com.v2ray.ang.ui.compose.verticalScrollbar
 
 /**
@@ -48,9 +55,15 @@ fun NearbySharingScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
+    val sendFocusRequester = remember { FocusRequester() }
     val idle = state.stage == NearbyStage.Idle ||
         state.stage == NearbyStage.Completed ||
         state.stage == NearbyStage.Failed
+
+    // The first control the remote can reach: a D-pad user must not have to hunt for the buttons.
+    LaunchedEffect(Unit) {
+        runCatching { sendFocusRequester.requestFocus() }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -86,12 +99,30 @@ fun NearbySharingScreen(
                 }
             }
 
-            Button(onClick = onSendClick, enabled = idle, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onSendClick,
+                enabled = idle,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(sendFocusRequester)
+                    .dpadFocusRing()
+            ) {
                 Text(text = stringResource(R.string.nearby_send))
             }
-            Button(onClick = onReceiveClick, enabled = idle, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onReceiveClick,
+                enabled = idle,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .dpadFocusRing()
+            ) {
                 Text(text = stringResource(R.string.nearby_receive))
             }
+            NearbyGistToggle(
+                checked = state.shareGistConfigs,
+                enabled = idle,
+                onCheckedChange = { viewModel.setShareGistConfigs(it) }
+            )
 
             state.preview?.let { preview ->
                 NearbyPreviewBlock(
@@ -151,11 +182,52 @@ private fun NearbyPreviewBlock(
         text = stringResource(R.string.nearby_preview_unreadable, preview.unreadableProfiles),
         style = MaterialTheme.typography.bodyLarge
     )
-    Button(onClick = onConfirmImport, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+    Button(
+        onClick = onConfirmImport,
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .dpadFocusRing()
+    ) {
         Text(text = stringResource(R.string.nearby_action_import))
     }
-    TextButton(onClick = onCancelReceive, enabled = enabled) {
+    TextButton(onClick = onCancelReceive, enabled = enabled, modifier = Modifier.dpadFocusRing()) {
         Text(text = stringResource(R.string.action_cancel))
+    }
+}
+
+/**
+ * The "Share Gist configs" switch (T11-б): whether the outgoing package carries the Gist
+ * settings ([NearbyGistFilter]). Reachable with the D-pad, tappable as before.
+ */
+@Composable
+private fun NearbyGistToggle(
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.nearby_share_gist),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = stringResource(R.string.nearby_share_gist_summary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.dpadFocusRing()
+        )
     }
 }
 

@@ -81,4 +81,65 @@ class DpadBackPolicyTest {
             resolveBack(BackContext(hasOverlay = false, isDrawerOpen = false, isFocusOnToggle = true))
         )
     }
+
+    @Test
+    fun `start screen minimizes on the first back even with focus off the triangle`() {
+        // A remote has no HOME key: on HomeScreen BACK is the only way out and the focus
+        // may sit on a pool row or on one of the two buttons.
+        assertEquals(
+            BackAction.MoveTaskToBack,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = false,
+                    isHomeScreen = true,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `start screen minimizes on the first back with focus on the triangle`() {
+        assertEquals(
+            BackAction.MoveTaskToBack,
+            resolveBack(
+                BackContext(
+                    hasOverlay = false,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = true,
+                    isHomeScreen = true,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `start screen closes an overlay before minimizing`() {
+        assertEquals(
+            BackAction.CloseOverlay,
+            resolveBack(
+                BackContext(
+                    hasOverlay = true,
+                    isDrawerOpen = false,
+                    isFocusOnToggle = false,
+                    isHomeScreen = true,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `the regular main screen keeps its two step policy`() {
+        // isHomeScreen = false is the default and must not change the main screen policy.
+        assertEquals(
+            BackAction.FocusToggle,
+            resolveBack(BackContext(isFocusOnToggle = false))
+        )
+        assertEquals(
+            BackAction.MoveTaskToBack,
+            resolveBack(BackContext(isFocusOnToggle = true))
+        )
+        assertEquals(false, BackContext().isHomeScreen)
+    }
 }

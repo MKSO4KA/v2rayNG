@@ -36,6 +36,52 @@ class HomeGateTest {
     }
 
     @Test
+    fun `tv build shows the start screen without the flag`() {
+        assertTrue(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = true,
+            )
+        )
+        assertTrue(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = false,
+                isRunning = true,
+                tvBuild = true,
+            )
+        )
+    }
+
+    @Test
+    fun `open overlay keeps the regular screen in the tv build too`() {
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = true,
+                isRunning = false,
+                tvBuild = true,
+            )
+        )
+        assertFalse(
+            shouldShowHome(
+                homeScreenEnabled = false,
+                hasOverlay = true,
+                isRunning = true,
+                tvBuild = true,
+            )
+        )
+    }
+
+    @Test
+    fun `tvBuild defaults to off so the regular build keeps its flag`() {
+        assertFalse(shouldShowHome(homeScreenEnabled = false, hasOverlay = false, isRunning = false))
+        assertTrue(shouldShowHome(homeScreenEnabled = true, hasOverlay = false, isRunning = false))
+    }
+
+    @Test
     fun `selector keeps only SmartPool profiles and their order`() {
         val options = smartPoolOptions(
             listOf(
@@ -81,5 +127,62 @@ class HomeGateTest {
                 smartPoolOptions(listOf(profile("guid-pool", "Pool", EConfigType.SMART_POOL)))
             )
         )
+    }
+
+    @Test
+    fun `pools of the gist group and hand made pools show up together`() {
+        // decodeAllServerList walks the default list, every group and every subscription;
+        // a Gist pool lives in the group SMART_POOL_GROUP_ID, a hand made one in the default
+        // list — the selector offers both, addressed by guid only.
+        val options = smartPoolOptions(
+            listOf(
+                profile("guid-gist-pool", "Gist Pool", EConfigType.SMART_POOL),
+                profile("guid-common-pool", "Pool from common list", EConfigType.SMART_POOL),
+            )
+        )
+        assertEquals(
+            listOf(
+                SmartPoolOption("guid-gist-pool", "Gist Pool"),
+                SmartPoolOption("guid-common-pool", "Pool from common list"),
+            ),
+            options
+        )
+    }
+
+    @Test
+    fun `a guid seen in two lists is one entry`() {
+        val options = smartPoolOptions(
+            listOf(
+                profile("guid-pool", "Overseas Pool", EConfigType.SMART_POOL),
+                profile("guid-pool", "Overseas Pool", EConfigType.SMART_POOL),
+                profile("guid-other", "Local Pool", EConfigType.SMART_POOL),
+                profile("guid-other", "Local Pool", EConfigType.SMART_POOL),
+            )
+        )
+        assertEquals(
+            listOf(
+                SmartPoolOption("guid-pool", "Overseas Pool"),
+                SmartPoolOption("guid-other", "Local Pool"),
+            ),
+            options
+        )
+        assertEquals(options.map { it.guid }.distinct().size, options.size)
+    }
+
+    @Test
+    fun `a pool without remarks gets a readable label instead of an empty row`() {
+        assertEquals("Gist Pool", smartPoolLabel("Gist Pool", "abcd1234"))
+        assertEquals("SmartPool abcd", smartPoolLabel("", "abcd1234"))
+        assertEquals("SmartPool wxyz", smartPoolLabel("   ", "wxyz9876"))
+        val options = smartPoolOptions(listOf(profile("abcd1234", "", EConfigType.SMART_POOL)))
+        assertEquals(listOf(SmartPoolOption("abcd1234", "SmartPool abcd")), options)
+        assertFalse(isSmartPoolPlaceholderVisible(options))
+    }
+
+    @Test
+    fun `a list with no pools at all is empty`() {
+        val options = smartPoolOptions(emptyList())
+        assertTrue(options.isEmpty())
+        assertTrue(isSmartPoolPlaceholderVisible(options))
     }
 }

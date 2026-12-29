@@ -89,6 +89,7 @@ fun MainScreen(
     SideEffect {
         dpadBack.hasOverlay = hasOverlay
         dpadBack.isDrawerOpen = drawerState.targetValue == DrawerValue.Open
+        dpadBack.isHomeScreen = false
         dpadBack.onCloseDrawer = { scope.launch { drawerState.close() } }
         dpadBack.onFocusToggle = { runCatching { fabFocusRequester.requestFocus() } }
     }

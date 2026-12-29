@@ -1095,5 +1095,166 @@ class McpProtocolTest(unittest.TestCase):
         self.assertFalse(entries[0]["ok"])
 
 
+# --------------------------------------------------------------------------- #
+# Target package selection (T11-б): fdroid (default) / tv, release never
+# --------------------------------------------------------------------------- #
+class TargetSelectionTest(HarnessCase):
+    """The harness guards one of two builds; the release package is always refused."""
+
+    def setUp(self):
+        super().setUp()
+        self._orig_target = app_ui.TARGET
+        self._orig_boot_error = app_ui.TARGET_BOOT_ERROR
+        self._orig_env = os.environ.get(app_ui.TARGET_ENV)
+        os.environ.pop(app_ui.TARGET_ENV, None)
+        app_ui.set_target(app_ui.DEFAULT_TARGET)
+
+    def tearDown(self):
+        app_ui.TARGET = self._orig_target
+        app_ui.TARGET_BOOT_ERROR = self._orig_boot_error
+        if self._orig_env is None:
+            os.environ.pop(app_ui.TARGET_ENV, None)
+        else:
+            os.environ[app_ui.TARGET_ENV] = self._orig_env
+        super().tearDown()
+
+    def _use_tv_foreground(self):
+        for name, needle in (("activity_v2rayng.txt", "dumpsys activity"),
+                             ("window_v2rayng.txt", "dumpsys window")):
+            self.fake.set(needle, read_fixture(name).replace("com.v2ray.ang.fdroid",
+                                                             "com.v2ray.ang.tv"))
+
+    def _use_release_foreground(self):
+        self.fake.set(
+            "dumpsys activity",
+            "topResumedActivity=ActivityRecord{1a u0 com.v2ray.ang/com.v2ray.ang.ui.main.MainActivity t1}")
+        self.fake.set(
+            "dumpsys window",
+            "mCurrentFocus=Window{9a u0 com.v2ray.ang/com.v2ray.ang.ui.main.MainActivity}\n"
+            "mFocusedApp=AppWindowToken{5b token=Token{d0 u0 com.v2ray.ang/com.v2ray.ang.ui.main.MainActivity}}\n"
+            "mDreamingLockscreen=false\nmShowingLockscreen=false\n")
+
+    def test_default_target_is_fdroid(self):
+        self.assertEqual(app_ui.DEFAULT_TARGET, "com.v2ray.ang.fdroid")
+        self.assertEqual(app_ui.TARGET, "com.v2ray.ang.fdroid")
+        self.assertEqual(app_ui.resolve_target(None), ("com.v2ray.ang.fdroid", None))
+        st = app_ui.status()
+        self.assertEqual(st["target"], "com.v2ray.ang.fdroid")
+        self.assertTrue(st["safe_to_tap"], st)
+
+    def test_env_variable_selects_the_tv_build(self):
+        os.environ[app_ui.TARGET_ENV] = "com.v2ray.ang.tv"
+        self.assertEqual(app_ui.resolve_target(None), ("com.v2ray.ang.tv", None))
+        self.assertIsNone(app_ui.set_target(None))
+        self.assertEqual(app_ui.TARGET, "com.v2ray.ang.tv")
+
+    def test_tv_target_accepts_the_tv_package_and_refuses_fdroid(self):
+        self.assertIsNone(app_ui.set_target("com.v2ray.ang.tv"))
+        self._use_tv_foreground()
+        st = app_ui.status()
+        self.assertEqual(st["target"], "com.v2ray.ang.tv")
+        self.assertTrue(st["is_target"], st)
+        self.assertTrue(st["safe_to_tap"], st)
+        self.assertEqual(st["foreground"], "com.v2ray.ang.tv")
+        # the fdroid build is a foreign package now
+        self.fake.set("dumpsys activity", read_fixture("activity_v2rayng.txt"))
+        self.fake.set("dumpsys window", read_fixture("window_v2rayng.txt"))
+        refused = app_ui.tap({"desc": "Запустить службу"})
+        self.assertFalse(refused["ok"])
+        self.assertIn("foreground=com.v2ray.ang.fdroid != com.v2ray.ang.tv", refused["error"])
+        self.assert_no_input()
+
+    def test_release_package_is_refused_under_any_target(self):
+        self.assertEqual(
+            app_ui.resolve_target("com.v2ray.ang")[1].split(":")[0], "dangerous_package")
+        self.assertIsNotNone(app_ui.set_target("com.v2ray.ang"))
+        self.assertEqual(app_ui.TARGET, "com.v2ray.ang.fdroid",
+                         "a refused target must not be applied")
+        self.assertIsNone(app_ui.set_target("com.v2ray.ang.tv"))
+        self._use_release_foreground()
+        refused = app_ui.tap({"desc": "Запустить службу"})
+        self.assertFalse(refused["ok"])
+        self.assertIn("foreground=com.v2ray.ang != com.v2ray.ang.tv", refused["error"])
+        self.assert_no_input()
+        ok, reason = app_ui.guard(app_ui.status())
+        self.assertFalse(ok)
+        self.assertTrue(reason.startswith("foreground="), reason)
+
+    def test_unknown_target_is_rejected(self):
+        err = app_ui.set_target("com.example.other")
+        self.assertIsNotNone(err)
+        self.assertIn("bad_args", err)
+        self.assertEqual(app_ui.TARGET, "com.v2ray.ang.fdroid")
+
+    def test_am_start_component_uses_the_tv_package(self):
+        self.assertIsNone(app_ui.set_target("com.v2ray.ang.tv"))
+        seq = [
+            read_fixture("activity_settings.txt"),
+            read_fixture("activity_v2rayng.txt").replace("com.v2ray.ang.fdroid", "com.v2ray.ang.tv"),
+        ]
+
+        def activity_fixture(args):
+            return app_ui.AdbResult(0, seq.pop(0) if len(seq) > 1 else seq[0], "")
+
+        self.fake.set("dumpsys activity", activity_fixture)
+        self.fake.set("dumpsys window",
+                      read_fixture("window_v2rayng.txt").replace("com.v2ray.ang.fdroid",
+                                                                 "com.v2ray.ang.tv"))
+        result = app_ui.focus_app(wake=False, relaunch=True)
+        self.assertTrue(result["ok"], result)
+        starts = [c for c in self.fake.calls if c[:3] == ["shell", "am", "start"]]
+        self.assertTrue(starts, self.fake.commands())
+        self.assertEqual(starts[0][4], "com.v2ray.ang.tv/com.v2ray.ang.ui.main.MainActivity")
+
+    def test_journal_line_carries_the_target_package(self):
+        self.assertIsNone(app_ui.set_target("com.v2ray.ang.tv"))
+        self._use_tv_foreground()
+        result = app_ui.key("dpad_center")
+        self.assertTrue(result["ok"], result)
+        entries = [json.loads(ln) for ln in self.journal_lines()]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["target"], "com.v2ray.ang.tv")
+        self.assertEqual(entries[0]["foreground_before"], "com.v2ray.ang.tv")
+        self.assertEqual(entries[0]["foreground_after"], "com.v2ray.ang.tv")
+
+    def test_refused_entry_is_logged_with_the_target(self):
+        self.assertIsNone(app_ui.set_target("com.v2ray.ang.tv"))
+        self._use_release_foreground()
+        self.assertFalse(app_ui.key("dpad_center")["ok"])
+        entries = [json.loads(ln) for ln in self.journal_lines()]
+        self.assertEqual(entries[-1]["result"], "refused")
+        self.assertEqual(entries[-1]["target"], "com.v2ray.ang.tv")
+
+    def test_cli_target_flag_rejects_the_release_package(self):
+        buf = io.StringIO()
+        err = io.StringIO()
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = buf, err
+        try:
+            code = app_ui.main(["--target", "com.v2ray.ang", "status"])
+        finally:
+            sys.stdout, sys.stderr = old_out, old_err
+        self.assertEqual(code, 3)
+        payload = json.loads(buf.getvalue().strip())
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["error"].startswith("dangerous_package"), payload)
+        self.assertEqual(self.fake.calls, [], "no adb command may run with a refused target")
+
+    def test_cli_target_flag_selects_tv_for_the_call(self):
+        self._use_tv_foreground()
+        buf = io.StringIO()
+        err = io.StringIO()
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = buf, err
+        try:
+            code = app_ui.main(["--target", "com.v2ray.ang.tv", "status"])
+        finally:
+            sys.stdout, sys.stderr = old_out, old_err
+        self.assertEqual(code, 0, err.getvalue())
+        payload = json.loads(buf.getvalue().strip())
+        self.assertTrue(payload["safe_to_tap"], payload)
+        self.assertEqual(payload["target"], "com.v2ray.ang.tv")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

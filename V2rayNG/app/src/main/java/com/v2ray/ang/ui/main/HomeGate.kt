@@ -4,22 +4,29 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.MmkvManager
-import com.v2ray.ang.smartpool.SmartPoolConstants
 
 /**
  * Start screen of the remote/TV use case (T11-8, owner decision Q-2, option "b"):
  * a big animated "triangle" (VPN on/off) plus a SmartPool selector, drawn inside
  * [MainActivity] behind the [AppConfig.PREF_HOME_SCREEN_ENABLED] flag (off by default).
+ *
+ * The separate TV build (`tv` product flavor, `BuildConfig.TV_BUILD`) shows the same
+ * screen as its only start screen: the flag is ignored there.
  */
 enum class HomeGateScreen { Home, Main }
 
 /**
- * Pure gate: the start screen is shown only when the owner enabled it and no
- * overlay of the main screen is open. [isRunning] does not change the screen:
- * both states of the service are shown on the start screen.
+ * Pure gate: the start screen is shown when the owner enabled it (or this is the TV
+ * build, where it is always the start screen) and no overlay of the main screen is
+ * open. [isRunning] does not change the screen: both states of the service are shown
+ * on the start screen.
  */
-fun shouldShowHome(homeScreenEnabled: Boolean, hasOverlay: Boolean, isRunning: Boolean): Boolean =
-    homeScreenEnabled && !hasOverlay
+fun shouldShowHome(
+    homeScreenEnabled: Boolean,
+    hasOverlay: Boolean,
+    isRunning: Boolean,
+    tvBuild: Boolean = false,
+): Boolean = (tvBuild || homeScreenEnabled) && !hasOverlay
 
 /** One entry of the SmartPool selector of the start screen (domain ID + label). */
 data class SmartPoolOption(val guid: String, val remarks: String)
@@ -27,10 +34,21 @@ data class SmartPoolOption(val guid: String, val remarks: String)
 /** A stored profile with its domain ID (a profile is addressed by the GUID key, not by an index). */
 data class StoredProfile(val guid: String, val profile: ProfileItem)
 
-/** Profiles of the SmartPool group that the start screen offers (domain IDs, never indexes). */
-fun smartPoolOptions(profiles: List<StoredProfile>): List<SmartPoolOption> =
-    profiles.filter { it.profile.configType == EConfigType.SMART_POOL }
-        .map { SmartPoolOption(guid = it.guid, remarks = it.profile.remarks) }
+/** Label of a selector entry: the remarks, or a stable readable fallback when they are blank. */
+fun smartPoolLabel(remarks: String, guid: String): String =
+    remarks.ifBlank { "SmartPool ${guid.take(4)}" }
+
+/**
+ * Profiles of the SmartPool selector: every stored profile of type [EConfigType.SMART_POOL]
+ * — both the pools of the Gist group and the ones created by hand — in storage order,
+ * de-duplicated by GUID (a profile that appears in two lists is one entry).
+ */
+fun smartPoolOptions(profiles: List<StoredProfile>): List<SmartPoolOption> {
+    val seen = HashSet<String>()
+    return profiles
+        .filter { it.profile.configType == EConfigType.SMART_POOL && seen.add(it.guid) }
+        .map { SmartPoolOption(guid = it.guid, remarks = smartPoolLabel(it.profile.remarks, it.guid)) }
+}
 
 /** True when the selector has nothing to offer and must show its placeholder. */
 fun isSmartPoolPlaceholderVisible(options: List<SmartPoolOption>): Boolean = options.isEmpty()
@@ -42,12 +60,16 @@ object HomeGate {
 }
 
 /**
- * Reads the SmartPool profiles for the start screen. Called from a `remember { }`
- * initialisation, not on every recomposition: MMKV is never read from a composable body.
+ * Reads the stored SmartPool profiles for the start screen: every guid of
+ * [MmkvManager.decodeAllServerList] (the default list, every group and every
+ * subscription, de-duplicated), then their configs. Called off the composition
+ * (from the activity on resume), never on every recomposition.
  */
 fun loadSmartPoolProfiles(): List<StoredProfile> {
-    val guids = MmkvManager.decodeServerList(SmartPoolConstants.SMART_POOL_GROUP_ID)
-    return guids.mapNotNull { guid ->
-        MmkvManager.decodeServerConfig(guid)?.let { StoredProfile(guid, it) }
-    }
+    val seen = HashSet<String>()
+    return MmkvManager.decodeAllServerList()
+        .filter { seen.add(it) }
+        .mapNotNull { guid ->
+            MmkvManager.decodeServerConfig(guid)?.let { StoredProfile(guid, it) }
+        }
 }

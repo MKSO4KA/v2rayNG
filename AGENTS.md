@@ -37,6 +37,14 @@ any defect found. The orchestrator does not edit code while a stage is running; 
 self-contained prompt per agent, follows the agent with `background_wait`/`background_output`, and
 reads the report itself instead of trusting a summary.
 
+**Waiting for a subagent (owner's rule, mandatory since 2026-12-29):** every spawned subagent
+(`spawn_agent`, `background: true` included) is awaited with a `background_wait` loop until the task
+finishes (`still running` is normal — call `background_wait` again); only then read the result with
+`background_output` and continue. **Never rely on `background_wake`** — it may not arrive (bg_1303
+hit the 1 h limit and the wake was never delivered, the session idled for ~5 hours). **Do not end
+the turn while a subagent is still running.** After a context compaction this rule is re-read from
+`docs/WORKFLOW.md` §4 and here.
+
 Every stage writes `docs/reports/NN-<slug>.md` (Russian, numbered `I1…`, `F1…`, `T1…`, `C1…` items)
 and a temporary worklog `tmp-agents/worklog-NN.md` that is deleted before the stage finishes.
 

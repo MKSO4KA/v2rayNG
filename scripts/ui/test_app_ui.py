@@ -527,6 +527,111 @@ class KeyTest(HarnessCase):
         self.assertTrue(again["error"].startswith("foreground="))
 
 
+# --------------------------------------------------------------------------- #
+# D-pad keys of a remote (T11)
+# --------------------------------------------------------------------------- #
+class DpadKeyTest(HarnessCase):
+    DPAD = (("dpad_up", 19), ("dpad_down", 20), ("dpad_left", 21),
+            ("dpad_right", 22), ("dpad_center", 23))
+
+    def test_dpad_center_ok_and_journal(self):
+        result = app_ui.key("dpad_center")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["keycode"], 23)
+        self.assertEqual(self.fake.inputs(), [["shell", "input", "keyevent", "23"]])
+        self.assertEqual(result["foreground_before"], app_ui.TARGET)
+        self.assertEqual(result["foreground_after"], app_ui.TARGET)
+        lines = self.journal_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["tool"], "key")
+        self.assertEqual(entry["args"]["name"], "dpad_center")
+        self.assertTrue(entry["ok"])
+        self.assertEqual(entry["result"], "ok")
+        self.assertEqual(entry["foreground_before"], app_ui.TARGET)
+        self.assertEqual(entry["foreground_after"], app_ui.TARGET)
+
+    def test_all_five_dpad_keycodes(self):
+        for name, code in self.DPAD:
+            self.fake.calls = []
+            result = app_ui.key(name)
+            self.assertTrue(result["ok"], name)
+            self.assertEqual(result["key"], name)
+            self.assertEqual(result["keycode"], code, name)
+            self.assertEqual(self.fake.inputs(), [["shell", "input", "keyevent", str(code)]])
+            self.assertNotIn("warn", result)
+
+    def test_dpad_center_refused_on_foreign_foreground(self):
+        self.fake.set("dumpsys activity", read_fixture("activity_settings.txt"))
+        self.fake.set("dumpsys window", read_fixture("window_settings.txt"))
+        result = app_ui.key("dpad_center")
+        self.assertFalse(result["ok"])
+        self.assertIn("com.android.settings", result["error"])
+        self.assert_no_input()
+        entry = json.loads(self.journal_lines()[-1])
+        self.assertEqual(entry["result"], "refused")
+
+    def test_dpad_keys_are_not_denied_by_name(self):
+        for name, _ in self.DPAD:
+            self.assertNotIn(name, app_ui.DENY_KEYS)
+            self.assertIn(name, app_ui.ALLOW_KEYS)
+        self.assertEqual(len(app_ui.ALLOW_KEYS), 10)
+        # the dangerous keys stay denied
+        for name in ("home", "recents", "app_switch", "power", "sleep", "wakeup",
+                     "menu", "volume_up", "media_play", "camera", "search", "call", "endcall"):
+            self.assertIn(name, app_ui.DENY_KEYS)
+
+    def test_home_still_denied_after_dpad_expansion(self):
+        for name, expected in (("home", "KEYCODE_HOME"), ("power", "KEYCODE_POWER"),
+                               ("recents", "KEYCODE_RECENTS")):
+            result = app_ui.key(name)
+            self.assertFalse(result["ok"], name)
+            self.assertIn(expected, result["error"])
+        self.assertEqual(self.fake.calls, [])
+
+    def test_dpad_is_not_a_coordinate_tap(self):
+        result = app_ui.key("dpad_up")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.fake.input_taps(), [])
+        self.assertNotIn("tap", result)
+
+    def test_dpad_warns_when_foreground_changes(self):
+        seq = [read_fixture("activity_v2rayng.txt"), read_fixture("activity_resumed_section.txt")]
+
+        def activity_fixture(args):
+            return app_ui.AdbResult(0, seq.pop(0) if len(seq) > 1 else seq[0], "")
+
+        self.fake.set("dumpsys activity", activity_fixture)
+        result = app_ui.key("dpad_center")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["foreground_after"], "com.yablio.sendfilestotv")
+        self.assertIn("warn", result)
+
+    def test_dpad_center_exit_code_ok(self):
+        result = app_ui.key("dpad_center")
+        self.assertEqual(app_ui.exit_code(result), 0)
+
+    def test_dpad_center_keycode_prefix_accepted(self):
+        result = app_ui.key("KEYCODE_DPAD_CENTER")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.fake.inputs(), [["shell", "input", "keyevent", "23"]])
+
+    def test_cli_dpad_up_code_0_one_json_line(self):
+        buf = io.StringIO()
+        old = sys.stdout
+        sys.stdout = buf
+        try:
+            code = app_ui.main(["key", "dpad_up"])
+        finally:
+            sys.stdout = old
+        self.assertEqual(code, 0)
+        lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+        self.assertEqual(len(lines), 1)
+        payload = json.loads(lines[0])
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["keycode"], 19)
+
+
 class TextTest(HarnessCase):
     def test_ascii_text(self):
         result = app_ui.input_text("v2ray.com")

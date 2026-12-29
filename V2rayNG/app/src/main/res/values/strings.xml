@@ -250,6 +250,10 @@
 
     <string name="title_pref_double_column_display">Use two-column layout</string>
     <string name="summary_pref_double_column_display">Display the profile list in two columns to fit more content on screen.</string>
+    <string name="title_pref_home_screen">Start screen for the remote</string>
+    <string name="summary_pref_home_screen">Show a big animated switch and a SmartPool selector as the first screen (useful for a TV remote).</string>
+    <string name="home_open_app">Open application</string>
+    <string name="home_no_smart_pool">No SmartPool profiles yet</string>
 
     <string name="title_pref_group_all_display">Show an "All" group tab</string>
     <string name="summary_pref_group_all_display">Combine profiles from every subscription group in one tab.</string>

@@ -138,9 +138,12 @@ TOOLS = [
     {
         "name": "key",
         "description": (
-            "Send one allowed key event: back|enter|del|tab|end. HOME/RECENTS/POWER and any "
-            "other key are refused with key_not_allowed and no input is sent. back warns when "
-            "the foreground package changes (BACK on the root screen leaves the app). %s."
+            "Send one allowed key event: back|enter|del|tab|end or the remote D-pad "
+            "dpad_up|dpad_down|dpad_left|dpad_right|dpad_center (keycodes 19-23). D-pad events "
+            "move focus inside the app; this is not a tap by coordinates - coordinates are never "
+            "accepted. HOME/RECENTS/POWER and any other key are refused with key_not_allowed and "
+            "no input is sent. back warns when the foreground package changes (BACK on the root "
+            "screen leaves the app). %s."
         ) % GUARD_NOTE,
         "inputSchema": {
             "type": "object",

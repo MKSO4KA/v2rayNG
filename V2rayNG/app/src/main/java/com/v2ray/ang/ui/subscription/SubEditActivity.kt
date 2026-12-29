@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -40,6 +42,8 @@ import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.smartpool.MimicryProfile
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.v2ray.ang.ui.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
@@ -169,6 +173,12 @@ fun SubEditScreen(
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     val confirmRemove = MmkvManager.decodeSettingsBool(AppConfig.PREF_CONFIRM_REMOVE, false)
     val scrollState = rememberScrollState()
+    val firstFieldFocusRequester = remember { FocusRequester() }
+
+    // The remote starts on the first field of the subscription form.
+    LaunchedEffect(Unit) {
+        runCatching { firstFieldFocusRequester.requestFocus() }
+    }
 
     fun buildSubItem(): SubscriptionItem {
         val subItem = MmkvManager.decodeSubscription(editSubId) ?: SubscriptionItem()
@@ -246,6 +256,7 @@ fun SubEditScreen(
                 label = stringResource(R.string.sub_setting_remarks),
                 value = remarks,
                 onValueChange = { remarks = it },
+                modifier = Modifier.focusRequester(firstFieldFocusRequester),
                 isError = isRemarksError
             )
             FormTextField(

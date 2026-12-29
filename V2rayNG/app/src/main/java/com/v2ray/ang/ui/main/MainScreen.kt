@@ -15,6 +15,7 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,10 +26,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.ui.compose.DpadBackController
 import com.v2ray.ang.ui.compose.LocalDarkTheme
 import com.v2ray.ang.ui.compose.QRCodeDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -39,6 +42,7 @@ fun MainScreen(
     mainViewModel: MainViewModel,
     onAction: (MainAction) -> Unit,
     onNavigate: (MainDestination) -> Unit,
+    dpadBack: DpadBackController,
 ) {
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val groups = uiState.groups
@@ -75,6 +79,19 @@ fun MainScreen(
         initialPage = 0,
         pageCount = { groups.size.coerceAtLeast(1) }
     )
+
+    val fabFocusRequester = remember { FocusRequester() }
+    val hasOverlay = showSearch || showDelAllConfirm || showDelDuplicateConfirm ||
+            showDelInvalidConfirm || showRemoveConfirm != null ||
+            shareTarget != null || shareQRCodeBitmap != null
+
+    // Single source of truth for BACK (remote/keyboard) and KEYCODE_BUTTON_B.
+    SideEffect {
+        dpadBack.hasOverlay = hasOverlay
+        dpadBack.isDrawerOpen = drawerState.targetValue == DrawerValue.Open
+        dpadBack.onCloseDrawer = { scope.launch { drawerState.close() } }
+        dpadBack.onFocusToggle = { runCatching { fabFocusRequester.requestFocus() } }
+    }
 
     val lazyListStates = remember { mutableStateMapOf<String, LazyListState>() }
     val lazyGridStates = remember { mutableStateMapOf<String, LazyGridState>() }
@@ -142,6 +159,7 @@ fun MainScreen(
         drawerContent = {
             MainDrawerContent(
                 drawerState = drawerState,
+                onOpenNearby = { onAction(MainAction.OpenNearbyShare) },
                 onNavigate = { route ->
                     scope.launch { drawerState.close() }
                     onNavigate(route)
@@ -189,7 +207,10 @@ fun MainScreen(
                     displayText = displayText,
                     isRunning = isRunning,
                     isDarkTheme = isDarkTheme,
-                    onAction = onAction
+                    onAction = onAction,
+                    focusRequester = fabFocusRequester,
+                    onToggleFocusChange = { focused -> dpadBack.isFocusOnToggle = focused },
+                    requestInitialFocus = !hasOverlay,
                 )
             },
             floatingActionButton = {},

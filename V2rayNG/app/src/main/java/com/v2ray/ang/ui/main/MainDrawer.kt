@@ -21,8 +21,12 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.compose.AppDivider
 import com.v2ray.ang.ui.compose.LocalDarkTheme
+import com.v2ray.ang.ui.compose.dpadFocusRing
 import com.v2ray.ang.ui.compose.verticalScrollbar
 
 enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRes: Int) {
@@ -53,8 +58,18 @@ private val drawerItems = primaryDrawerItems + listOf(
 
 
 @Composable
-fun MainDrawerContent(drawerState: DrawerState, onNavigate: (MainDestination) -> Unit) {
+fun MainDrawerContent(
+    drawerState: DrawerState,
+    onNavigate: (MainDestination) -> Unit,
+    onOpenNearby: () -> Unit = {},
+) {
     val drawerScrollState = rememberScrollState()
+    val firstItemFocusRequester = remember { FocusRequester() }
+
+    // The remote enters the drawer on its first item.
+    LaunchedEffect(Unit) {
+        runCatching { firstItemFocusRequester.requestFocus() }
+    }
 
     ModalDrawerSheet(
         drawerState = drawerState,
@@ -103,9 +118,25 @@ fun MainDrawerContent(drawerState: DrawerState, onNavigate: (MainDestination) ->
                     selected = false,
                     onClick = { onNavigate(item) },
                     icon = { Icon(painterResource(item.iconRes), contentDescription = null) },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    modifier = Modifier
+                        .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .then(
+                            if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
+                            else Modifier
+                        )
+                        .dpadFocusRing()
                 )
             }
+            // Nearby has no popup window here: reachable from the remote without the "+" menu.
+            NavigationDrawerItem(
+                label = { Text(stringResource(R.string.title_nearby_share)) },
+                selected = false,
+                onClick = onOpenNearby,
+                icon = { Icon(painterResource(R.drawable.ic_share_24dp), contentDescription = null) },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .dpadFocusRing()
+            )
         }
     }
 }

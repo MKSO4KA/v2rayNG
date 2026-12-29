@@ -19,6 +19,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.entities.ServersCache
+import com.v2ray.ang.ui.compose.dpadFocusRing
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -75,6 +76,7 @@ private fun GroupTabItem(
         selected = selected,
         onClick = onClick,
         modifier = Modifier
+            .dpadFocusRing()
             .widthIn(min = 56.dp)
             .heightIn(min = 48.dp),
         text = {

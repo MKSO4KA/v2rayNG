@@ -48,12 +48,17 @@ FOCUS_WAIT_SECONDS = 5.0      # wait for our app after am start
 DUMP_RETRIES = 3
 DUMP_RETRY_PAUSE = 0.4
 
-ALLOW_KEYS = {"back": 4, "enter": 66, "del": 67, "tab": 61, "end": 123}
+ALLOW_KEYS = {
+    "back": 4, "enter": 66, "del": 67, "tab": 61, "end": 123,
+    # D-pad of a TV remote (T11): navigation keys only, never HOME/RECENTS/POWER.
+    # They move focus inside our app; they are not coordinate taps.
+    "dpad_up": 19, "dpad_down": 20, "dpad_left": 21, "dpad_right": 22,
+    "dpad_center": 23,
+}
 DENY_KEYS = {
     "home", "recents", "app_switch", "power", "sleep", "wakeup", "menu",
     "volume_up", "volume_down", "volume_mute", "media_play", "media_pause",
-    "media_next", "media_previous", "dpad_up", "dpad_down", "dpad_left",
-    "dpad_right", "dpad_center", "camera", "search", "call", "endcall",
+    "media_next", "media_previous", "camera", "search", "call", "endcall",
 }
 WAKEUP_KEYCODE = 224          # KEYCODE_WAKEUP only, never POWER
 
@@ -995,7 +1000,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--into-text", dest="into_text", default=None)
     x.add_argument("--desc", default=None)
     x.add_argument("--id", default=None)
-    k = sub.add_parser("key", help="allowed keys: back|enter|del|tab|end")
+    k = sub.add_parser(
+        "key", help="allowed keys: back|enter|del|tab|end|dpad_up|dpad_down|dpad_left|dpad_right|dpad_center")
     k.add_argument("name")
     sh = sub.add_parser("shot", help="screenshot into tmp-agents/shots")
     sh.add_argument("path", nargs="?", default=None)

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -36,6 +40,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.compose.AppDivider
+import com.v2ray.ang.ui.compose.dpadFocusRing
+import com.v2ray.ang.ui.compose.dpadNotFocusable
+import com.v2ray.ang.ui.compose.dpadToggleKey
 import com.v2ray.ang.ui.compose.colorFabActive
 import com.v2ray.ang.ui.compose.colorFabInactiveDark
 import com.v2ray.ang.ui.compose.colorFabInactiveLight
@@ -46,7 +53,10 @@ fun MainBottomBar(
     displayText: String,
     isRunning: Boolean,
     isDarkTheme: Boolean,
-    onAction: (MainAction) -> Unit
+    onAction: (MainAction) -> Unit,
+    focusRequester: FocusRequester,
+    onToggleFocusChange: (Boolean) -> Unit = {},
+    requestInitialFocus: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val rotationAnim = remember { Animatable(0f) }
@@ -57,12 +67,31 @@ fun MainBottomBar(
         }
     }
 
+    // The triangle is the first stop of the remote (owner requirement: VPN on/off from the remote).
+    LaunchedEffect(Unit) {
+        if (requestInitialFocus) runCatching { focusRequester.requestFocus() }
+    }
+
+    val toggleService: () -> Unit = {
+        if (!isRunning) {
+            scope.launch {
+                rotationAnim.animateTo(
+                    targetValue = 720f,
+                    animationSpec = tween(durationMillis = 3000)
+                )
+            }
+        }
+        onAction(MainAction.ToggleService)
+    }
+
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
                 .clickable(onClick = { onAction(MainAction.TestCurrentServer) })
+                // Tap/mouse keeps working; the remote skips this strip instead of stopping on it.
+                .dpadNotFocusable()
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             AppDivider()
@@ -84,22 +113,16 @@ fun MainBottomBar(
             }
         }
         FloatingActionButton(
-            onClick = {
-                if (!isRunning) {
-                    scope.launch {
-                        rotationAnim.animateTo(
-                            targetValue = 720f,
-                            animationSpec = tween(durationMillis = 3000)
-                        )
-                    }
-                }
-                onAction(MainAction.ToggleService)
-            },
+            onClick = toggleService,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 24.dp)
                 .offset(y = (-28).dp)
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .focusRequester(focusRequester)
+                .onFocusChanged { onToggleFocusChange(it.isFocused) }
+                .dpadToggleKey(onToggle = toggleService)
+                .dpadFocusRing(shape = CircleShape, color = colorFabActive),
             containerColor = if (isRunning) colorFabActive
             else if (isDarkTheme) colorFabInactiveDark
             else colorFabInactiveLight

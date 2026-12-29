@@ -89,7 +89,10 @@ fun AppTopBar(
                 if (navigationIcon != null) {
                     navigationIcon()
                 } else {
-                    IconButton(onClick = if (isSearchActive) onSearchClose else onBackClick) {
+                    IconButton(
+                        onClick = if (isSearchActive) onSearchClose else onBackClick,
+                        modifier = Modifier.dpadFocusRing()
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_arrow_back_24dp),
                             contentDescription = stringResource(R.string.acc_back)

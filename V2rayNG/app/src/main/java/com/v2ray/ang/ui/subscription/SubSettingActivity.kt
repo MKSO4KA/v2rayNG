@@ -22,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +49,7 @@ import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
 import com.v2ray.ang.ui.compose.QRCodeDialog
 import com.v2ray.ang.ui.compose.ReorderableListItem
 import com.v2ray.ang.ui.compose.SelectListDialog
+import com.v2ray.ang.ui.compose.dpadFocusRing
 import com.v2ray.ang.ui.compose.verticalScrollbar
 import com.v2ray.ang.util.Utils
 import sh.calvin.reorderable.ReorderableItem
@@ -99,6 +103,12 @@ fun SubSettingScreen(
     val qrCodeBitmap by viewModel.qrCode.collectAsStateWithLifecycle()
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to -> viewModel.move(from.index, to.index) }
+    val firstRowFocusRequester = remember { FocusRequester() }
+
+    // First stop of the remote on this screen: the edit action of the first subscription.
+    LaunchedEffect(subscriptions) {
+        if (subscriptions.isNotEmpty()) runCatching { firstRowFocusRequester.requestFocus() }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -108,10 +118,10 @@ fun SubSettingScreen(
                 onBackClick = onBackClick,
                 isLoading = isLoading,
                 actions = {
-                    IconButton(onClick = onAddClick) {
+                    IconButton(onClick = onAddClick, modifier = Modifier.dpadFocusRing()) {
                         Icon(painterResource(R.drawable.ic_add_24dp), contentDescription = stringResource(R.string.acc_add_subscription))
                     }
-                    IconButton(onClick = { showUpdateDialog = true }) {
+                    IconButton(onClick = { showUpdateDialog = true }, modifier = Modifier.dpadFocusRing()) {
                         Icon(painterResource(R.drawable.ic_restore_24dp), contentDescription = stringResource(R.string.acc_update_subscriptions))
                     }
                 }
@@ -123,7 +133,7 @@ fun SubSettingScreen(
             modifier = Modifier.fillMaxSize().padding(innerPadding).verticalScrollbar(lazyListState),
             contentPadding = NavigationBarsBottomPadding()
         ) {
-            itemsIndexed(items = subscriptions, key = { _, item -> item.guid }) { _, subCache ->
+            itemsIndexed(items = subscriptions, key = { _, item -> item.guid }) { index, subCache ->
                 ReorderableItem(reorderableState, key = subCache.guid) { isDragging ->
                     ReorderableListItem(scope = this, isDragging = isDragging) {
                         Row(
@@ -146,7 +156,15 @@ fun SubSettingScreen(
                                             Icon(painter = painterResource(R.drawable.ic_share_24dp), contentDescription = stringResource(R.string.acc_share_subscription))
                                         }
                                     }
-                                    IconButton(onClick = { onEditSub(subCache.guid) }) {
+                                    IconButton(
+                                        onClick = { onEditSub(subCache.guid) },
+                                        modifier = Modifier
+                                            .then(
+                                                if (index == 0) Modifier.focusRequester(firstRowFocusRequester)
+                                                else Modifier
+                                            )
+                                            .dpadFocusRing()
+                                    ) {
                                         Icon(painter = painterResource(R.drawable.ic_edit_24dp), contentDescription = stringResource(R.string.acc_edit))
                                     }
                                     IconButton(onClick = {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.AlertDialog
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
+import kotlinx.coroutines.delay
 
 @Composable
 fun ConfirmDialog(
@@ -135,6 +137,15 @@ fun InputDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val firstFieldFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(fields.size) {
+        if (fields.isNotEmpty()) {
+            delay(100)
+            runCatching { firstFieldFocusRequester.requestFocus() }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -160,7 +171,12 @@ fun InputDialog(
                                 backgroundColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
                             )
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (index == 0) Modifier.focusRequester(firstFieldFocusRequester)
+                                else Modifier
+                            )
                     )
                 }
             }
@@ -181,6 +197,13 @@ fun QRCodeDialog(
     onDismiss: () -> Unit
 ) {
     if (bitmap == null) return
+    val closeFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(closeFocusRequester) {
+        delay(100)
+        runCatching { closeFocusRequester.requestFocus() }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
@@ -193,7 +216,10 @@ fun QRCodeDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.focusRequester(closeFocusRequester)
+            ) { Text(stringResource(R.string.action_close)) }
         },
         containerColor = MaterialTheme.colorScheme.surface
     )
@@ -214,12 +240,21 @@ fun <T> SelectListDialog(
     selectedOption: T? = null,
     showRadio: Boolean = false
 ) {
+    val firstOptionFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(options.size) {
+        if (options.isNotEmpty()) {
+            delay(100)
+            runCatching { firstOptionFocusRequester.requestFocus() }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = title?.let { { Text(it) } },
         text = {
             LazyColumn {
-                items(options) { option ->
+                itemsIndexed(options) { index, option ->
                     val isSelected = option == selectedOption
                     Row(
                         modifier = Modifier
@@ -231,6 +266,11 @@ fun <T> SelectListDialog(
                                     role = Role.RadioButton
                                 ) else Modifier.clickable { onSelected(option) }
                             )
+                            .then(
+                                if (index == 0) Modifier.focusRequester(firstOptionFocusRequester)
+                                else Modifier
+                            )
+                            .dpadFocusRing()
                             .padding(vertical = 12.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

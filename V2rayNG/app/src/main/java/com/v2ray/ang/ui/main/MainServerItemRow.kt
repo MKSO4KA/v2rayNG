@@ -1,7 +1,6 @@
 package com.v2ray.ang.ui.main
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.ui.compose.dpadFocusable
 import com.v2ray.ang.ui.compose.ItemDivider
 import com.v2ray.ang.ui.compose.colorConfigType
 import com.v2ray.ang.ui.compose.colorPing
@@ -73,7 +73,7 @@ internal fun ServerListItem(row: ServerRowUiModel, isSelected: Boolean, doubleCo
         modifier = Modifier
             .fillMaxWidth()
             .semantics { selectedDesc?.let { stateDescription = it } }
-            .clickable { actions.select(row.guid) }
+            .dpadFocusable(onClick = { actions.select(row.guid) })
             .then(
                 if (isSelected) {
                     Modifier.drawBehind {

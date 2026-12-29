@@ -13,18 +13,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.compose.AppTopBar
+import com.v2ray.ang.ui.compose.dpadFocusRing
 import com.v2ray.ang.ui.compose.verticalScrollbar
 
 @Composable
@@ -41,11 +45,19 @@ fun MainTopBar(
 ) {
     var showImportMenu by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    val addButtonFocusRequester = remember { FocusRequester() }
+    val importMenuFocusRequester = remember { FocusRequester() }
+    val moreMenuFocusRequester = remember { FocusRequester() }
     val importMenuScrollState = rememberScrollState()
     val moreMenuScrollState = rememberScrollState()
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val maxMenuHeight = LocalConfiguration.current.screenHeightDp.dp - statusBarHeight - navBarHeight - 20.dp
+
+    // After a popup is closed the D-pad focus must return to the button that opened it.
+    LaunchedEffect(showImportMenu, showMenu) {
+        if (!showImportMenu && !showMenu) runCatching { addButtonFocusRequester.requestFocus() }
+    }
 
     AppTopBar(
         title = stringResource(R.string.title_server),
@@ -58,23 +70,28 @@ fun MainTopBar(
         searchPlaceholder = stringResource(R.string.menu_item_search),
         navigationIcon = {
             if (showSearch) {
-                IconButton(onClick = onSearchClose) {
+                IconButton(onClick = onSearchClose, modifier = Modifier.dpadFocusRing()) {
                     Icon(painterResource(R.drawable.ic_arrow_back_24dp), contentDescription = stringResource(R.string.acc_back))
                 }
             } else {
-                IconButton(onClick = onMenuClick) {
+                IconButton(onClick = onMenuClick, modifier = Modifier.dpadFocusRing()) {
                     Icon(painterResource(R.drawable.ic_menu_24dp), contentDescription = stringResource(R.string.acc_open_menu))
                 }
             }
         },
         actions = {
             if (!showSearch) {
-                IconButton(onClick = { onSearchToggle(true) }) {
+                IconButton(onClick = { onSearchToggle(true) }, modifier = Modifier.dpadFocusRing()) {
                     Icon(painterResource(R.drawable.ic_search_24dp), contentDescription = stringResource(R.string.acc_search))
                 }
             }
             Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
-                IconButton(onClick = { showImportMenu = true }) {
+                IconButton(
+                    onClick = { showImportMenu = true },
+                    modifier = Modifier
+                        .focusRequester(addButtonFocusRequester)
+                        .dpadFocusRing()
+                ) {
                     Icon(painterResource(R.drawable.ic_add_24dp), contentDescription = stringResource(R.string.acc_add))
                 }
                 DropdownMenu(
@@ -90,12 +107,13 @@ fun MainTopBar(
                         onAction = { action ->
                             showImportMenu = false
                             onAction(action)
-                        }
+                        },
+                        firstItemFocusRequester = importMenuFocusRequester,
                     )
                 }
             }
             Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
-                IconButton(onClick = { showMenu = true }) {
+                IconButton(onClick = { showMenu = true }, modifier = Modifier.dpadFocusRing()) {
                     Icon(painterResource(R.drawable.ic_more_vert_24dp), contentDescription = stringResource(R.string.acc_more))
                 }
                 DropdownMenu(
@@ -107,10 +125,13 @@ fun MainTopBar(
                         .heightIn(max = maxMenuHeight)
                         .verticalScrollbar(moreMenuScrollState)
                 ) {
-                    MoreMenuContent { action ->
-                        showMenu = false
-                        onMoreMenuAction(action)
-                    }
+                    MoreMenuContent(
+                        onSelected = { action ->
+                            showMenu = false
+                            onMoreMenuAction(action)
+                        },
+                        firstItemFocusRequester = moreMenuFocusRequester,
+                    )
                 }
             }
         }

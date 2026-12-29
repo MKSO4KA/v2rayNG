@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.main
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -59,17 +60,25 @@ internal fun serverMenuActions(
 }
 
 @Composable
-fun ImportMenuContent(onAction: (MainAction) -> Unit) = AppDropdownMenuItems(
+fun ImportMenuContent(
+    onAction: (MainAction) -> Unit,
+    firstItemFocusRequester: FocusRequester? = null,
+) = AppDropdownMenuItems(
     items = ImportMenuAction.entries,
     labelRes = { it.labelRes },
-    onSelected = { onAction(it.action) }
+    onSelected = { onAction(it.action) },
+    firstItemFocusRequester = firstItemFocusRequester,
 )
 
 @Composable
-fun MoreMenuContent(onSelected: (MainMoreMenuAction) -> Unit) = AppDropdownMenuItems(
+fun MoreMenuContent(
+    onSelected: (MainMoreMenuAction) -> Unit,
+    firstItemFocusRequester: FocusRequester? = null,
+) = AppDropdownMenuItems(
     items = MainMoreMenuAction.entries,
     labelRes = { it.labelRes },
-    onSelected = onSelected
+    onSelected = onSelected,
+    firstItemFocusRequester = firstItemFocusRequester,
 )
 
 @Composable

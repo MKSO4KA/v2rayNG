@@ -40,6 +40,7 @@ fun UiSettingsGroup(
     var speedEnabled by rememberMmkvBool(AppConfig.PREF_SPEED_ENABLED, false)
     var confirmRemove by rememberMmkvBool(AppConfig.PREF_CONFIRM_REMOVE, false)
     var doubleColumnDisplay by rememberMmkvBool(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, false)
+    var homeScreenEnabled by rememberMmkvBool(AppConfig.PREF_HOME_SCREEN_ENABLED, false)
     var language by rememberMmkvString(AppConfig.PREF_LANGUAGE, "auto")
     var qsTileMode by rememberMmkvString(AppConfig.PREF_QS_TILE_MODE, QuickTileResolver.MODE_LAST_SELECTED)
     var qsTileTargetGuid by rememberMmkvString(AppConfig.PREF_QS_TILE_TARGET_GUID, "")
@@ -47,6 +48,7 @@ fun UiSettingsGroup(
     SettingsSwitchItem(stringResource(R.string.title_pref_speed_enabled), stringResource(R.string.summary_pref_speed_enabled), checked = speedEnabled, onCheckedChange = { speedEnabled = it })
     SettingsSwitchItem(stringResource(R.string.title_pref_confirm_remove), stringResource(R.string.summary_pref_confirm_remove), checked = confirmRemove, onCheckedChange = { confirmRemove = it })
     SettingsSwitchItem(stringResource(R.string.title_pref_double_column_display), stringResource(R.string.summary_pref_double_column_display), checked = doubleColumnDisplay, onCheckedChange = { doubleColumnDisplay = it; SettingsChangeManager.makeSetupGroupTab() })
+    SettingsSwitchItem(stringResource(R.string.title_pref_home_screen), stringResource(R.string.summary_pref_home_screen), checked = homeScreenEnabled, onCheckedChange = { homeScreenEnabled = it })
     SettingsListItem(stringResource(R.string.title_language), stringArrayResource(R.array.language_select).toList(), stringArrayResource(R.array.language_select_value).toList(), selectedValue = language, onSelected = { language = it; AppLocaleManager.setApplicationLanguage(it) })
     SettingsListItem(stringResource(R.string.title_pref_qs_tile_mode), stringArrayResource(R.array.qs_tile_mode_entries).toList(), stringArrayResource(R.array.qs_tile_mode_values).toList(), selectedValue = qsTileMode, onSelected = { qsTileMode = it })
 

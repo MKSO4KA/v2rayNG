@@ -86,6 +86,8 @@ data class V2rayConfig(
             var mtu: Int? = null,
             var remoteDNS: List<String>? = null,
             var domainStrategy: String? = null,
+            /* Upstream 679d634b: mux moved from outbound.mux to settings.multiplex. */
+            var multiplex: MuxBean? = null,
             /* Freedom: upstream b925a50a — `block` is a freedom outbound with a blocking firewall. */
             var firewall: List<FreedomFirewallBean>? = null,
         ) {
@@ -108,6 +110,14 @@ data class V2rayConfig(
                 var publicKey: String = "",
                 var preSharedKey: String? = null,
                 var endpoint: String = ""
+            )
+
+            data class MuxBean(
+                var maxInnerConns: Int? = null,
+                var xudpMaxInnerConns: Int? = null,
+                var xudpProxyUDP443: String? = null,
+                var maxReuseTimes: Int? = null,
+                var xudpMaxReuseTimes: Int? = null,
             )
         }
 

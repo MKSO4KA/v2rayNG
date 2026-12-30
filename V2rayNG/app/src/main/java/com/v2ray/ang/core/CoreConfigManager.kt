@@ -88,6 +88,8 @@ object CoreConfigManager {
         v2rayConfig.dns = null
         v2rayConfig.fakedns = null
         v2rayConfig.stats = null
+        // Upstream 679d634b: the latency-test config drops mux so a probe measures the plain outbound.
+        v2rayConfig.outbounds.forEach { key -> key.settings?.multiplex = null }
     }
 
     private fun toConfigResult(configContext: CoreConfigContext, v2rayConfig: V2rayConfig): ConfigResult {

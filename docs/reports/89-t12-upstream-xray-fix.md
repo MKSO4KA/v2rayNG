@@ -578,3 +578,121 @@ fdroid 2.4.9 (5_076_901) и tv 2.4.9 (4_000_769).
   (см. §8.9), `test_app_ui.py` **103 OK**, `make -n core`/`make -n deploy`/`make guard_aar` OK.
 - Тулчейн и версии библиотек не менялись; версия приложения — `769`/`2.4.9`.
 - Устройство `ca8fcf7` не тронуто, APK на него не ставились.
+
+---
+
+## Партия 3 (T12-4 Mux)
+
+Апстрим-коммит: **`679d634b` «Mux (#6534)»** (DHR60, 2026-12-23). В нашем дереве (clean-core) mux-кода
+**не было вовсе** (ни `PREF_MUX_*`, ни `outbound.mux`, ни `MuxBean`, ни полей профиля) — портировано
+целиком, сразу в новой апстримной схеме.
+
+### 9.1. Что портировано
+
+Апстрим `679d634b` переносит mux из **глобального** `outbound.mux` (`enabled/concurrency/xudpConcurrency`)
+в **профильный** `outbound.settings.multiplex` (`maxInnerConns/xudpMaxInnerConns/xudpProxyUDP443/
+maxReuseTimes/xudpMaxReuseTimes`) и убирает свитч mux из `SettingsActivity`/`TvSettingsForm`. У нас
+глобального mux-свитча не было, поэтому «переезд» выразился в добавлении сразу профильной формы:
+
+| Файл | Что сделано |
+|---|---|
+| `dto/entities/ProfileItem.kt` | +6 полей после `username`: `muxEnabled: Boolean?`, `muxMaxInnerConns: Int?`, `muxXudpMaxInnerConns: Int?`, `muxXudpProxyUDP443: String?`, `muxMaxReuseTimes: Int?`, `muxXudpMaxReuseTimes: Int?` (все nullable с дефолтом `null` → старые профили MMKV/JSON читаются без миграции) |
+| `dto/V2rayConfig.kt` | `OutboundBean.OutSettingsBean`: новое поле `var multiplex: MuxBean? = null` + вложенный `data class MuxBean(maxInnerConns, xudpMaxInnerConns, xudpProxyUDP443, maxReuseTimes, xudpMaxReuseTimes)`; `outbound.mux` (как у апстрима до `679d634b`) не вводился |
+| `AppConfig.kt` | +`DEFAULT_MUX_MAX_INNER_CONNS = "8"`, `DEFAULT_MUX_XUDP_MAX_INNER_CONNS = "8"` (апстрим в этом коммите удаляет `PREF_MUX_*` и `DEFAULT_MUX_XUDP_CONCURRENCY` — у нас их нет) |
+| `core/CoreOutboundBuilder.kt` | `convert()` → `applyMuxSettings(outbound, profileItem)` (порт `updateOutboundWithGlobalSettings`): mux только для `vless`/`vmess` и только при `network != xhttp`; при `muxEnabled` пишется `settings.multiplex` (`maxInnerConns` по умолчанию 8 и `xudpMaxInnerConns` по умолчанию 8); при XTLS-flow (`vless` + непустой `flow`) TCP-пул не задаётся (`maxInnerConns`/`maxReuseTimes` = null) — «Vision владеет TCP-потоком»; `xudpProxyUDP443` проходит только как `reject|allow|skip`; выключенный mux/неподходящий протокол → `settings.multiplex = null`; исключение логируется `LogUtil.e` и роняет конвертацию (как у апстрима) |
+| `core/CoreConfigManager.kt` | `postProcessForSpeedtest()` чистит `settings?.multiplex` у всех outbounds (апстрим: у всех, кроме xdrive; xdrive у нас появится в T12-5) — latency-конфиг измеряет голый outbound |
+| `dto/V2rayNShareItem.kt` | +`MuxExtraObj: V2rayNMuxExtraShareItem?` с `Xray: Mux4Ray(Enabled, MaxInnerConns, XudpMaxInnerConns, XudpProxyUDP443, MaxReuseTimes, XudpMaxReuseTimes)`; `toProfileItem()` переносит их в 6 mux-полей профиля (закомментированный `// val MuxEnabled` убран, как в апстриме) |
+| `ui/server/ServerUiState.kt` | +6 mux-параметров конструктора и `mutableStateOf`-свойств, запись в `toProfileItem()` и чтение в `fromProfileItem()` (`muxEnabled = initialConfig.muxEnabled == true`, дефолты `DEFAULT_MUX_*`, `muxXudpProxyUDP443` фильтруется по `reject|allow|skip`, иначе пусто) |
+| `ui/server/ServerCommonFields.kt` | новая Compose-секция `CommonMuxFields(state)`: `SettingsSwitchItem` «Использовать мультиплексирование» + при включённом свитче 4 `FormTextField` (TCP max inner conns / TCP max reuse times / XUDP max inner conns / XUDP max reuse times, `KeyboardType.Number`) и `FormDropdownField` UDP/443 (`reject`/`allow`/`skip`) |
+| `ui/server/ServerVlessActivity.kt`, `ui/server/ServerVmessActivity.kt` | `CommonMuxFields(uiState)` подключён между протокольными полями и `CommonNetworkFields` (как в апстриме — только VMESS/VLESS) |
+| `res/values/strings.xml`, `res/values-ru/strings.xml` | +7 ключей `server_lab_mux_enabled`, `server_lab_summary_mux_enabled`, `server_lab_mux_max_inner_conns`, `server_lab_mux_max_reuse_times`, `server_lab_mux_xudp_max_inner_conns`, `server_lab_mux_xudp_max_reuse_times`, `server_lab_mux_xudp_proxy_udp443` (en+ru, остальные языки не тронуты) |
+| `assets/v2ray_config.json`, `assets/v2ray_config_with_tun.json` | убран устаревший блок `"mux": { "enabled": false }` у первого outbound (шаблон парсится в `V2rayConfig` без поля `mux`, как и раньше; правка = апстримной) |
+| `test/.../core/CoreOutboundBuilderMuxTest.kt` (новый) | 6 JVM-тестов mux в конфиге: дефолтные пулы и отсутствие старых полей (`enabled/concurrency/xudpConcurrency`), профильные размеры пулов и reuse-лимиты, XTLS Vision (только XUDP-пул), выкл/XHTTP → секции нет, протокол без поддержки mux (trojan) → секции нет, недопустимое значение `xudpProxyUDP443` отбрасывается |
+| `test/.../dto/V2rayNShareItemTest.kt` (новый) | 2 теста разбора share-JSON: `MuxExtraObj.Xray` → 6 mux-полей профиля; без `MuxExtraObj` все 6 полей остаются `null` |
+
+Не тронуто: тулчейн, зависимости, `scripts/ui/**`, `AndroidLibXrayLite/**`, `hev-socks5-tunnel/**`,
+`.gitignore`, `SettingsActivity`/`TvSettingsForm` (глобального mux-свитча у нас нет).
+
+### 9.2. Тесты
+
+- Полный JVM-прогон после удаления `app/build/test-results/testFdroidDebugUnitTest`:
+  `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` → **BUILD SUCCESSFUL**;
+  XML `test-results/testFdroidDebugUnitTest/*.xml`: **130 наборов / 814 тестов / 0 failures / 0 errors / 1 skipped**
+  (было 128 / 806 / 0 / 0 / 1 → +2 набора и +8 тестов: `CoreOutboundBuilderMuxTest` 6 + `V2rayNShareItemTest` 2;
+  skipped 1 — прежний).
+- Первый прогон партии дал 1 падение в моём же тесте (`vlessVisionFlowOnlyConfiguresXudpPool`:
+  `xudpMaxReuseTimes` не задавался в фикстуре) — фикстура дополнена, тест исправлен, не код.
+
+### 9.3. Проверки (числа из артефактов)
+
+| Проверка | Результат |
+|---|---|
+| `git status --short` | 16 `M` (14 файлов кода/ресурсов + этот отчёт + `docs/state/t12.md`) + 2 `??` (новые тесты) — см. §9.7 |
+| UNIT `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` | **BUILD SUCCESSFUL** (1m50s); XML **130 / 814 / 0 / 0 / 1** |
+| Линт `:app:lintFdroidDebug` | **BUILD SUCCESSFUL** (5m39s); `lint-results-fdroidDebug.txt`: **0 errors / 287 warnings / 2 hints** (порог warnings ≤287 соблюдён, упоминаний mux в предупреждениях нет) |
+| APK `:app:assembleFdroidDebug :app:assembleTvDebug` | **BUILD SUCCESSFUL** (6m22s; 82 задачи: 21 executed, 61 up-to-date). `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` 34 206 717 Б (01:49:46), `v2rayNG_2.4.9_arm64-v8a.apk` (tv) 34 206 605 Б (01:55:14); versionCode fdroid arm64 **5_076_901**, tv **4_000_769** (схемы прежние). Остальные ABI: fdroid v7a 34 978 957 Б / 5_076_902, x86_64 35 507 831 Б / 5_076_903, x86 35 978 049 Б / 5_076_904, universal 79 634 498 Б / 5_076_900; tv v7a 34 978 845 Б, x86_64 35 507 723 Б, x86 35 977 941 Б, universal 79 634 390 Б (все 4_000_769). Рост к партии 2 (33 210 339 Б) — dex пересобран целиком после `--rerun-tasks`, к правкам отношения не имеет |
+| Грепы 7 запретов clean-core по добавленным строкам (191 строка) | **0**: `POLICYGROUP|policyGroup` 0, `res/layout` 0, `Binding` 0, `BaseActivity` 0, `V2RayVpnService` 0, `V2rayConfigManager` 0, `V2RayServiceManager` 0, `DIAG` 0, `VpnService.protect` 0, `println(` 0 |
+| `python -m unittest discover -s scripts/ui -p "test_app_ui.py"` | **103 OK** (10 с; обвязка не тронута) |
+
+### 9.4. Отклонения
+
+- **D16. Свитч mux в `SettingsActivity`/`TvSettingsForm` не переносился**: апстрим его в этом же коммите
+  **удаляет** (mux стал профильным). У нас глобального mux-свитча не было — удалять нечего; `SettingsActivity`
+  не трогался.
+- **D17. `xdrive`-ветка `buildXdriveMux` не перенесена**: `NetworkType.XDRIVE` в нашем дереве ещё нет —
+  это T12-5 (`9a60ca10`). В `applyMuxSettings` оставлено место под неё (сейчас «xdrive не нужен» = обычная
+  ветка «не VLESS/VMESS → multiplex нет»); тест `CoreOutboundBuilderXdriveTest` (удаление теста на старую
+  `buildXdriveMux`) не переносился — файла и функции у нас нет.
+- **D18. `fmt/VmessFmt.kt` / `fmt/VlessFmt.kt` не менялись**: апстрим `679d634b` не добавляет mux в
+  `vmess://`/`vless://`-ссылки вовсе (mux живёт только в профиле и в v2rayN-JSON `MuxExtraObj`), так что
+  переносить нечего. Экспорт share-ссылок (`fmt/V2rayNFmt.kt`) тоже не тронут — апстрим его в этом коммите
+  не менял (запись `MuxExtraObj` при экспорте остаётся будущей задачей, если T12-8 импорт/экспорт v2rayN
+  её потребует).
+- **D19. `CoreConfigManager.postProcessForSpeedtest`**: у апстрима `multiplex` чистится у всех outbounds,
+  кроме xdrive; у нас — у всех (xdrive нет). Когда придёт T12-5, фильтр `.filter { it.streamSettings?.network !=
+  NetworkType.XDRIVE.type }` надо вернуть.
+- **D20. Дублирующий комментарий в `V2rayConfig.kt`** (`/* Upstream 679d634b: ... */`) — по стилю наших
+  DTO-портов; в апстриме комментария нет.
+- **D21. `xudpProxyUDP443` при пустом значении**: свитч/дропдаун в Compose-форме стартует с `""`, и такое
+  значение не попадает в `settings.multiplex` (фильтр `reject|allow|skip`) — поведение совпадает с апстримом.
+- **D22. `toProfileItem` пишет mux-поля для любого протокола** (как в апстриме) — mux применяется только
+  к VLESS/VMESS при сборке outbound, остальные протоколы его игнорируют (покрыто тестом `trojan`).
+
+### 9.5. Риски
+
+- **Старые профили**: 6 новых полей — nullable с дефолтами, MMKV/JSON читаются как раньше; профили без mux
+  дают `muxEnabled = null` → mux выключен, JSON конфига побайтово прежний (новых ключей в outbound нет).
+- **Регресс ядра**: `settings.multiplex` попадает в outbound только при явно включённом свитче; для прочих
+  профилей поле `null` и в JSON не пишется (Gson без `serializeNulls`). Протоколы vless/vmess/trojan/ss/
+  hysteria2/wireguard/tun/freedom/block не затронуты — `CoreOutboundBuilder.convert` для них получает
+  `multiplex = null`.
+- **Satellite-поля**: `MuxBean` без `enabled`/`concurrency*`; xray-core в нашем `libv2ray.aar` (`v26.12.22`)
+  уже понимает новую схему `multiplex` (апстрим `679d634b` шёл на том же поколении ядра). На устройстве
+  не проверялось (T12-этап 3 — по решению оркестратора).
+- **Линт**: новые строки используются только в Compose-форме — `UnusedResources` не ожидается (см. §9.3).
+
+### 9.6. Что переносится дальше
+
+Порядок не менялся (отчёт 88 §6.1, отчёт 89 §6, §8.11): **T12-5** (xdrive `9a60ca10` + MASQUE/WARP
+`b17fd69d`; сюда же вернуть xdrive-ветку mux и фильтр в `postProcessForSpeedtest`) → **T12-6** (custom
+outbound JSON `1b45020c`) → **T12-7** (WireGuard-фичи, port-hopping/udphop, per-app switch, gecko, сброс
+размеров) → **T12-8** (подписки, дробить; сюда же `ic_refresh_24dp`/`ic_stopwatch_24dp` и, при
+необходимости, экспорт `MuxExtraObj` в `fmt/V2rayN*`) → **T12-9** (правила/DNS сверх U1) → **T12-10**
+(geo-ассеты, Base64/Language) → **T12-11** (`hev-socks5-tunnel` 2.18.0 → 2.21.0 + `make tunnel`/`make deploy`).
+
+### 9.7. Состояние для следующего агента
+
+- Изменения партии 3 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `062d310b`): `M` — `V2rayNG/app/src/main/assets/v2ray_config.json`, `.../v2ray_config_with_tun.json`,
+  `AppConfig.kt`, `core/CoreConfigManager.kt`, `core/CoreOutboundBuilder.kt`, `dto/V2rayConfig.kt`,
+  `dto/V2rayNShareItem.kt`, `dto/entities/ProfileItem.kt`, `ui/server/ServerCommonFields.kt`,
+  `ui/server/ServerUiState.kt`, `ui/server/ServerVlessActivity.kt`, `ui/server/ServerVmessActivity.kt`,
+  `res/values/strings.xml`, `res/values-ru/strings.xml`; `??` — `test/java/com/v2ray/ang/core/CoreOutboundBuilderMuxTest.kt`,
+  `test/java/com/v2ray/ang/dto/V2rayNShareItemTest.kt`; плюс этот отчёт и `docs/state/t12.md`. Коммит и
+  push — оркестратор.
+- Сборка/тесты зелёные на этом состоянии: UNIT **130/814/0/0/1**, линт **0/287** (+2 hints), оба APK
+  собираются (см. §9.3: fdroid arm64 34 206 717 Б vc 5_076_901, tv arm64 34 206 605 Б vc 4_000_769),
+  `test_app_ui.py` **103 OK**.
+- Тулчейн и версии библиотек не менялись; версия приложения — `769`/`2.4.9`.
+- Устройство `ca8fcf7` не тронуто, APK на него не ставились; в этом дереве mux-настройки живут только в
+  редакторе профиля (VMESS/VLESS) и в `settings.multiplex` outbound.

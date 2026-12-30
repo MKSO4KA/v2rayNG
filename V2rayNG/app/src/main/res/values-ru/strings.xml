@@ -540,4 +540,12 @@
     <string name="auto_group_error_regex_invalid">Некорректное регулярное выражение</string>
     <string name="auto_group_error_tolerance">Допуск должен быть числом</string>
 
+    <string name="server_lab_mux_enabled">Использовать мультиплексирование</string>
+    <string name="server_lab_summary_mux_enabled">Снижает задержку на установке соединения, но может уменьшить скорость при стриминге, загрузках и тестах скорости</string>
+    <string name="server_lab_mux_max_inner_conns">Макс. внутренних TCP-соединений</string>
+    <string name="server_lab_mux_max_reuse_times">Макс. число повторных использований TCP</string>
+    <string name="server_lab_mux_xudp_max_inner_conns">Макс. внутренних XUDP-соединений</string>
+    <string name="server_lab_mux_xudp_max_reuse_times">Макс. число повторных использований XUDP</string>
+    <string name="server_lab_mux_xudp_proxy_udp443">Обработка UDP/443 в мультиплексном туннеле</string>
+
 </resources>

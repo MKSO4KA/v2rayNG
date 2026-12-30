@@ -163,6 +163,8 @@ object AppConfig {
     const val DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD = "1"
     const val DEFAULT_VPN_BYPASS_LAN = "1"
     const val DEFAULT_HEV_TUNNEL_LOGLEVEL = "warn"
+    const val DEFAULT_MUX_MAX_INNER_CONNS = "8"
+    const val DEFAULT_MUX_XUDP_MAX_INNER_CONNS = "8"
 
     /** Message constants for communication. */
     const val MSG_REGISTER_CLIENT = 1

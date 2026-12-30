@@ -37,6 +37,7 @@ data class V2rayNShareItem(
     val Finalmask: String?,
     val ProtoExtraObj: V2rayNProtocolExtraShareItem?,
     val TransportExtraObj: V2rayNTransportExtraShareItem?,
+    val MuxExtraObj: V2rayNMuxExtraShareItem?,
 ) {
     data class V2rayNProtocolExtraShareItem(
         val AlterId: Int?,
@@ -75,6 +76,19 @@ data class V2rayNShareItem(
         val KcpMtu: Int?,
     )
 
+    data class V2rayNMuxExtraShareItem(
+        val Xray: Mux4Ray?,
+    ) {
+        data class Mux4Ray(
+            val Enabled: Boolean?,
+            val MaxInnerConns: Int?,
+            val XudpMaxInnerConns: Int?,
+            val XudpProxyUDP443: String?,
+            val MaxReuseTimes: Int?,
+            val XudpMaxReuseTimes: Int?,
+        )
+    }
+
     fun toProfileItem(): ProfileItem {
         val configType = when (ConfigType) {
             1 -> EConfigType.VMESS
@@ -108,6 +122,12 @@ data class V2rayNShareItem(
             },
             flow = ProtoExtraObj?.Flow.orEmpty(),
             username = Username.orEmpty(),
+            muxEnabled = MuxExtraObj?.Xray?.Enabled,
+            muxMaxInnerConns = MuxExtraObj?.Xray?.MaxInnerConns,
+            muxXudpMaxInnerConns = MuxExtraObj?.Xray?.XudpMaxInnerConns,
+            muxXudpProxyUDP443 = MuxExtraObj?.Xray?.XudpProxyUDP443,
+            muxMaxReuseTimes = MuxExtraObj?.Xray?.MaxReuseTimes,
+            muxXudpMaxReuseTimes = MuxExtraObj?.Xray?.XudpMaxReuseTimes,
             network = network,
             headerType = when (network) {
                 NetworkType.TCP.type -> TransportExtraObj?.RawHeaderType

@@ -6,10 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.enums.NetworkType
 import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
+import com.v2ray.ang.ui.compose.SettingsSwitchItem
 
 data class FieldOptions(
     val networkOptions: List<String>,
@@ -29,6 +31,60 @@ fun CommonBasicFields(state: ServerUiState) {
         FormTextField(stringResource(R.string.server_lab_remarks), state.remarks, { state.remarks = it }, isError = state.isRemarksError)
         FormTextField(stringResource(R.string.server_lab_address), state.address, { state.address = it }, isError = state.isAddressError)
         FormTextField(stringResource(R.string.server_lab_port), state.port, { state.port = it }, keyboardType = KeyboardType.Number, isError = state.isPortError)
+    }
+}
+
+/**
+ * Upstream `679d634b`: mux is configured per profile (VMESS/VLESS) and lands in the outbound
+ * `settings.multiplex`.
+ */
+@Composable
+fun CommonMuxFields(state: ServerUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSwitchItem(
+            title = stringResource(R.string.server_lab_mux_enabled),
+            summary = stringResource(R.string.server_lab_summary_mux_enabled),
+            checked = state.muxEnabled,
+            onCheckedChange = { state.muxEnabled = it }
+        )
+        if (state.muxEnabled) {
+            FormTextField(
+                label = stringResource(R.string.server_lab_mux_max_inner_conns),
+                value = state.muxMaxInnerConns.toString(),
+                onValueChange = {
+                    state.muxMaxInnerConns = it.toIntOrNull()
+                        ?: AppConfig.DEFAULT_MUX_MAX_INNER_CONNS.toInt()
+                },
+                keyboardType = KeyboardType.Number
+            )
+            FormTextField(
+                label = stringResource(R.string.server_lab_mux_max_reuse_times),
+                value = state.muxMaxReuseTimes?.toString().orEmpty(),
+                onValueChange = { state.muxMaxReuseTimes = it.toIntOrNull() },
+                keyboardType = KeyboardType.Number
+            )
+            FormTextField(
+                label = stringResource(R.string.server_lab_mux_xudp_max_inner_conns),
+                value = state.muxXudpMaxInnerConns.toString(),
+                onValueChange = {
+                    state.muxXudpMaxInnerConns = it.toIntOrNull()
+                        ?: AppConfig.DEFAULT_MUX_XUDP_MAX_INNER_CONNS.toInt()
+                },
+                keyboardType = KeyboardType.Number
+            )
+            FormTextField(
+                label = stringResource(R.string.server_lab_mux_xudp_max_reuse_times),
+                value = state.muxXudpMaxReuseTimes?.toString().orEmpty(),
+                onValueChange = { state.muxXudpMaxReuseTimes = it.toIntOrNull() },
+                keyboardType = KeyboardType.Number
+            )
+            FormDropdownField(
+                stringResource(R.string.server_lab_mux_xudp_proxy_udp443),
+                state.muxXudpProxyUDP443,
+                listOf("reject", "allow", "skip"),
+                { state.muxXudpProxyUDP443 = it }
+            )
+        }
     }
 }
 

@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
+import com.v2ray.ang.AppConfig
+import com.v2ray.ang.AppConfig.DEFAULT_MUX_MAX_INNER_CONNS
+import com.v2ray.ang.AppConfig.DEFAULT_MUX_XUDP_MAX_INNER_CONNS
 import com.v2ray.ang.AppConfig.DEFAULT_PORT
 import com.v2ray.ang.AppConfig.REALITY
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_ADDRESS_V4
@@ -25,6 +28,12 @@ class ServerUiState(
     flow: String = "",
     encryption: String = "",
     username: String = "",
+    muxEnabled: Boolean = false,
+    muxMaxInnerConns: Int = AppConfig.DEFAULT_MUX_MAX_INNER_CONNS.toInt(),
+    muxXudpMaxInnerConns: Int = AppConfig.DEFAULT_MUX_XUDP_MAX_INNER_CONNS.toInt(),
+    muxXudpProxyUDP443: String = "",
+    muxMaxReuseTimes: Int? = null,
+    muxXudpMaxReuseTimes: Int? = null,
     secretKey: String = "",
     publicKey: String = "",
     preSharedKey: String = "",
@@ -74,6 +83,12 @@ class ServerUiState(
     var flow by mutableStateOf(flow)
     var encryption by mutableStateOf(encryption)
     var username by mutableStateOf(username)
+    var muxEnabled by mutableStateOf(muxEnabled)
+    var muxMaxInnerConns by mutableStateOf(muxMaxInnerConns)
+    var muxXudpMaxInnerConns by mutableStateOf(muxXudpMaxInnerConns)
+    var muxXudpProxyUDP443 by mutableStateOf(muxXudpProxyUDP443)
+    var muxMaxReuseTimes by mutableStateOf(muxMaxReuseTimes)
+    var muxXudpMaxReuseTimes by mutableStateOf(muxXudpMaxReuseTimes)
     var secretKey by mutableStateOf(secretKey)
     var publicKey by mutableStateOf(publicKey)
     var preSharedKey by mutableStateOf(preSharedKey)
@@ -140,6 +155,13 @@ class ServerUiState(
             },
             flow = if (isVless) flow else null,
             username = if (isSocksOrHttp) username else null,
+            // Upstream 679d634b: mux is a per-profile option, kept as edited (protocol decides on build).
+            muxEnabled = muxEnabled,
+            muxMaxInnerConns = muxMaxInnerConns,
+            muxXudpMaxInnerConns = muxXudpMaxInnerConns,
+            muxXudpProxyUDP443 = muxXudpProxyUDP443,
+            muxMaxReuseTimes = muxMaxReuseTimes,
+            muxXudpMaxReuseTimes = muxXudpMaxReuseTimes,
             secretKey = if (isWireguard) secretKey else null,
             publicKey = when {
                 isWireguard -> publicKey
@@ -202,6 +224,13 @@ class ServerUiState(
                 flow = initialConfig.flow ?: "",
                 encryption = initialConfig.method ?: "",
                 username = initialConfig.username ?: "",
+                muxEnabled = initialConfig.muxEnabled == true,
+                muxMaxInnerConns = initialConfig.muxMaxInnerConns ?: DEFAULT_MUX_MAX_INNER_CONNS.toInt(),
+                muxXudpMaxInnerConns = initialConfig.muxXudpMaxInnerConns ?: DEFAULT_MUX_XUDP_MAX_INNER_CONNS.toInt(),
+                muxXudpProxyUDP443 = initialConfig.muxXudpProxyUDP443
+                    ?.takeIf { it == "reject" || it == "allow" || it == "skip" }.orEmpty(),
+                muxMaxReuseTimes = initialConfig.muxMaxReuseTimes,
+                muxXudpMaxReuseTimes = initialConfig.muxXudpMaxReuseTimes,
                 secretKey = initialConfig.secretKey ?: "",
                 publicKey = initialConfig.publicKey ?: "",
                 preSharedKey = initialConfig.preSharedKey ?: "",

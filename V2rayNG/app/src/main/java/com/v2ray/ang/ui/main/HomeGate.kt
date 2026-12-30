@@ -118,6 +118,19 @@ const val HomeStartFocusAttempts = 30
 const val HomeStartFocusRetryMillis = 100L
 
 /**
+ * Watchdog window of the start focus, ms. Report 79 relied on a 2.9 s retry window and did
+ * not get the focus back at all (report 80, D2, scenarios 1 and 3): the retry loop made a
+ * single attempt, because `FocusRequester.requestFocus()` of compose-ui 1.13 returns false
+ * instead of throwing when its node is not attached yet. While the screen is shown the
+ * watchdog now probes until the focus really lands, and stops on its own as soon as the
+ * window is focused and something of the screen holds the focus.
+ */
+const val HomeStartFocusWatchdogMillis = 20_000L
+
+/** Pause between two watchdog probes, ms. */
+const val HomeStartFocusWatchdogStepMillis = 250L
+
+/**
  * Pure decision: the start focus is asked for only while the window itself has focus and
  * nothing of the start screen has focus. A user who already walked to a pool row or to one
  * of the two buttons with the D-pad keeps that focus — the toggle is not taken back from
@@ -127,14 +140,29 @@ fun shouldRequestStartFocus(isWindowFocused: Boolean, hasAnyFocus: Boolean): Boo
     isWindowFocused && !hasAnyFocus
 
 /**
+ * Pure decision of one watchdog probe: ask for the start focus again while the window has
+ * focus, nothing of the start screen holds it, and the watchdog window has not expired.
+ * [elapsedMillis] is the time since the watchdog started, ms.
+ */
+fun shouldProbeStartFocus(
+    isWindowFocused: Boolean,
+    hasAnyFocus: Boolean,
+    elapsedMillis: Long,
+    watchdogMillis: Long = HomeStartFocusWatchdogMillis,
+): Boolean = isWindowFocused && !hasAnyFocus && elapsedMillis <= watchdogMillis
+
+/**
  * Asks for the start focus up to [maxAttempts] times, sleeping [delayMillis] between the
  * attempts, and returns true as soon as [focus] reports success.
  *
- * `FocusRequester.requestFocus()` throws "FocusRequester is not initialized" on the first
- * frame of a freshly created window; with a single swallowed attempt the start focus was
- * lost right after a fresh install, and a remote had nothing to press (T11, defect D2,
- * report 76). [shouldRetry] is checked before every attempt: the loop stops as soon as the
- * window is no longer focused or the user has navigated away from the start position.
+ * [focus] must report the result of the request itself: `FocusRequester.requestFocus()` of
+ * compose-ui 1.13 returns Boolean and does **not** throw while its node is not attached —
+ * it prints `FocusRequester is not initialized` to stdout and returns false. "No exception"
+ * is therefore no success: with `runCatching { … }.isSuccess` the start focus of report 79
+ * stopped after its very first attempt (report 80, D2, scenarios 1 and 3), so the caller
+ * passes `runCatching { requester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)`.
+ * [shouldRetry] is checked before every attempt: the loop stops as soon as the window is no
+ * longer focused or the user has navigated away from the start position.
  */
 suspend fun retryFocus(
     maxAttempts: Int = HomeStartFocusAttempts,
@@ -150,6 +178,56 @@ suspend fun retryFocus(
     }
     return false
 }
+
+/**
+ * Watchdog of the start focus: probes [focus] every [stepMillis] for up to [watchdogMillis]
+ * and returns the number of probes made. It never decides on its own that the focus has
+ * arrived — it stops when [shouldProbe] says the request is no longer wanted, which is the
+ * case once something of the screen holds the focus (the watchdog's own successful request
+ * or the user), once the window lost its focus, or when the window of [watchdogMillis] has
+ * expired. [shouldProbe] gets the time since the watchdog started, ms.
+ */
+suspend fun watchStartFocus(
+    watchdogMillis: Long = HomeStartFocusWatchdogMillis,
+    stepMillis: Long = HomeStartFocusWatchdogStepMillis,
+    shouldProbe: (elapsedMillis: Long) -> Boolean,
+    focus: () -> Boolean,
+): Int {
+    if (watchdogMillis < 0L || stepMillis <= 0L) return 0
+    var elapsed = 0L
+    var probes = 0
+    while (elapsed <= watchdogMillis) {
+        if (!shouldProbe(elapsed)) return probes
+        probes++
+        focus()
+        if (elapsed + stepMillis > watchdogMillis) return probes
+        delay(stepMillis)
+        elapsed += stepMillis
+    }
+    return probes
+}
+
+/** Attempts of the drawer focus request when the drawer opens. */
+const val DrawerStartFocusAttempts = 20
+
+/** Pause between two drawer focus attempts, ms. */
+const val DrawerStartFocusRetryMillis = 100L
+
+/**
+ * Pure decision: the drawer asks for the focus of its first item only while it is open and
+ * nothing in it holds the focus yet. A user who already walks through the items with the
+ * D-pad keeps his position (report 80, D4).
+ */
+fun shouldRequestDrawerFocus(isOpen: Boolean, hasAnyFocus: Boolean): Boolean =
+    isOpen && !hasAnyFocus
+
+/**
+ * Pure decision: the FAB gets the focus back only when the drawer has just closed. At the
+ * first composition the drawer is closed as well, and there the FAB asks for the start
+ * focus itself (report 80, D4: the drawer sheet is in the composition from the start).
+ */
+fun shouldReturnFocusAfterDrawerClose(wasOpen: Boolean, isOpen: Boolean): Boolean =
+    wasOpen && !isOpen
 
 object HomeGate {
     /** Whether the start screen is enabled (MMKV, off by default). */

@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -122,6 +123,29 @@ fun MainScreen(
                 if (page in currentGroups.indices) {
                     onAction(MainAction.SelectGroup(currentGroups[page].id))
                 }
+            }
+    }
+
+    // The remote gets its focus back on the FAB triangle when the drawer closes (report 80,
+    // D4: the drawer items took no focus, and closing it with BACK left the remote without a
+    // focused element). Not at the first composition: there the FAB asks for the start focus
+    // itself, and the drawer is already closed.
+    LaunchedEffect(drawerState) {
+        var wasOpen = false
+        snapshotFlow { drawerState.targetValue == DrawerValue.Open }
+            .distinctUntilChanged()
+            .collect { open ->
+                if (shouldReturnFocusAfterDrawerClose(wasOpen, open)) {
+                    retryFocus(
+                        maxAttempts = DrawerStartFocusAttempts,
+                        delayMillis = DrawerStartFocusRetryMillis,
+                        shouldRetry = { drawerState.targetValue != DrawerValue.Open },
+                    ) {
+                        runCatching { fabFocusRequester.requestFocus(FocusDirection.Enter) }
+                            .getOrDefault(false)
+                    }
+                }
+                wasOpen = open
             }
     }
 

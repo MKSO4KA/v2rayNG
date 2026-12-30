@@ -1,0 +1,110 @@
+package com.v2ray.ang.ui.main
+
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * Drawer of the main screen (T11, report 80, defect D4): the remote gets the focus of the
+ * first drawer item when the drawer opens, the user keeps his own focus while he walks
+ * through the items, and the FAB gets the focus back when the drawer closes.
+ *
+ * Pure JVM: the decisions and the retry loop do not touch Compose or Android.
+ */
+class DrawerFocusTest {
+
+    @Test
+    fun `the drawer asks for the focus of its first item only while it is open`() {
+        assertTrue(shouldRequestDrawerFocus(isOpen = true, hasAnyFocus = false))
+        // The sheet is in the composition from the start while the drawer is closed: no request.
+        assertFalse(shouldRequestDrawerFocus(isOpen = false, hasAnyFocus = false))
+        // The user already walks through the items with the D-pad: his focus is not taken back.
+        assertFalse(shouldRequestDrawerFocus(isOpen = true, hasAnyFocus = true))
+        assertFalse(shouldRequestDrawerFocus(isOpen = false, hasAnyFocus = true))
+    }
+
+    @Test
+    fun `the drawer focus request stops on the first accepted request`() {
+        var attempts = 0
+        val accepted = runBlocking {
+            retryFocus(
+                maxAttempts = DrawerStartFocusAttempts,
+                delayMillis = 1L,
+                shouldRetry = { shouldRequestDrawerFocus(isOpen = true, hasAnyFocus = false) },
+            ) {
+                attempts++
+                runCatching { attempts >= 3 }.getOrDefault(false)
+            }
+        }
+        assertTrue(accepted)
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun `a request that returns false without throwing keeps the drawer retrying`() {
+        // compose-ui 1.13: FocusRequester.requestFocus() returns false instead of throwing while
+        // its node is not attached — "no exception" is not a success (report 80, D4).
+        var attempts = 0
+        val accepted = runBlocking {
+            retryFocus(maxAttempts = 5, delayMillis = 1L) {
+                attempts++
+                runCatching { false }.getOrDefault(false)
+            }
+        }
+        assertFalse(accepted)
+        assertEquals(5, attempts)
+    }
+
+    @Test
+    fun `the drawer focus request stops when the drawer closes`() {
+        var attempts = 0
+        var isOpen = true
+        val accepted = runBlocking {
+            retryFocus(maxAttempts = 20, delayMillis = 1L, shouldRetry = {
+                shouldRequestDrawerFocus(isOpen = isOpen, hasAnyFocus = false)
+            }) {
+                attempts++
+                if (attempts == 2) isOpen = false
+                false
+            }
+        }
+        assertFalse(accepted)
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `the drawer focus request stops as soon as the user takes the focus himself`() {
+        var attempts = 0
+        var hasAnyFocus = false
+        val accepted = runBlocking {
+            retryFocus(maxAttempts = 20, delayMillis = 1L, shouldRetry = {
+                shouldRequestDrawerFocus(isOpen = true, hasAnyFocus = hasAnyFocus)
+            }) {
+                attempts++
+                if (attempts == 1) hasAnyFocus = true
+                false
+            }
+        }
+        assertFalse(accepted)
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun `the retry window of the drawer focus is short but not empty`() {
+        assertTrue(DrawerStartFocusAttempts >= 5)
+        assertTrue(DrawerStartFocusRetryMillis in 50L..500L)
+        val window = (DrawerStartFocusAttempts - 1) * DrawerStartFocusRetryMillis
+        assertTrue(window >= 500L, "window=$window")
+    }
+
+    @Test
+    fun `the FAB gets the focus back only after the drawer has closed`() {
+        // First composition: the drawer is closed and the FAB asks for the start focus itself.
+        assertFalse(shouldReturnFocusAfterDrawerClose(wasOpen = false, isOpen = false))
+        assertFalse(shouldReturnFocusAfterDrawerClose(wasOpen = false, isOpen = true))
+        assertFalse(shouldReturnFocusAfterDrawerClose(wasOpen = true, isOpen = true))
+        assertTrue(shouldReturnFocusAfterDrawerClose(wasOpen = true, isOpen = false))
+    }
+}

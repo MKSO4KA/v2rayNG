@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -22,11 +23,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -34,10 +39,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
+import com.v2ray.ang.smartpool.SmartPoolConstants
 import com.v2ray.ang.ui.compose.AppDivider
 import com.v2ray.ang.ui.compose.LocalDarkTheme
 import com.v2ray.ang.ui.compose.dpadFocusRing
 import com.v2ray.ang.ui.compose.verticalScrollbar
+import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRes: Int) {
     Subscriptions(R.drawable.ic_subscriptions_24dp, R.string.title_sub_setting),
@@ -65,10 +74,44 @@ fun MainDrawerContent(
 ) {
     val drawerScrollState = rememberScrollState()
     val firstItemFocusRequester = remember { FocusRequester() }
+    // Which items of the drawer hold the focus right now, by id. The focus request of the
+    // first item stops as soon as the user walks through the items with the D-pad.
+    val focusedItems = remember { mutableStateMapOf<String, Boolean>() }
+    val onItemFocusChanged: (String, Boolean) -> Unit = { id, focused ->
+        if (focused) focusedItems[id] = true else focusedItems.remove(id)
+    }
 
-    // The remote enters the drawer on its first item.
+    // The remote enters the drawer on its first item WHEN THE DRAWER OPENS (report 80, D4).
+    // The sheet is in the composition from the start while the drawer is closed, so the
+    // one-shot request of the first composition fired once at startup, found no attached node
+    // (FocusRequester.requestFocus() returns false instead of throwing: see HomeGate.kt) and
+    // left the start focus to the FAB — the opened drawer never got a focus at all.
     LaunchedEffect(Unit) {
-        runCatching { firstItemFocusRequester.requestFocus() }
+        snapshotFlow { drawerState.targetValue == DrawerValue.Open }
+            .distinctUntilChanged()
+            .collectLatest { open ->
+                if (!open) return@collectLatest
+                val startedAt = System.currentTimeMillis()
+                val accepted = retryFocus(
+                    maxAttempts = DrawerStartFocusAttempts,
+                    delayMillis = DrawerStartFocusRetryMillis,
+                    shouldRetry = {
+                        shouldRequestDrawerFocus(
+                            isOpen = drawerState.targetValue == DrawerValue.Open,
+                            hasAnyFocus = focusedItems.isNotEmpty(),
+                        )
+                    },
+                ) {
+                    runCatching { firstItemFocusRequester.requestFocus(FocusDirection.Enter) }
+                        .getOrDefault(false)
+                }
+                LogUtil.i(
+                    SmartPoolConstants.TAG,
+                    "[DrawerFocus] drawer opened: focus accepted=$accepted, " +
+                        "focused=${focusedItems.keys}, " +
+                        "${System.currentTimeMillis() - startedAt} ms"
+                )
+            }
     }
 
     ModalDrawerSheet(
@@ -124,6 +167,7 @@ fun MainDrawerContent(
                             if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
                             else Modifier
                         )
+                        .onFocusChanged { onItemFocusChanged(item.name, it.isFocused) }
                         .dpadFocusRing()
                 )
             }
@@ -135,6 +179,7 @@ fun MainDrawerContent(
                 icon = { Icon(painterResource(R.drawable.ic_share_24dp), contentDescription = null) },
                 modifier = Modifier
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .onFocusChanged { onItemFocusChanged("nearby", it.isFocused) }
                     .dpadFocusRing()
             )
         }

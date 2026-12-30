@@ -36,15 +36,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
+import com.v2ray.ang.smartpool.SmartPoolConstants
 import com.v2ray.ang.ui.compose.DpadBackController
 import com.v2ray.ang.ui.compose.LocalDarkTheme
 import com.v2ray.ang.ui.compose.colorFabActive
@@ -69,6 +71,8 @@ import com.v2ray.ang.ui.compose.colorFabInactiveLight
 import com.v2ray.ang.ui.compose.dpadFocusable
 import com.v2ray.ang.ui.compose.dpadFocusRing
 import com.v2ray.ang.ui.compose.dpadToggleKey
+import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Start screen for the remote control (T11-8): one big animated icon that switches
@@ -94,19 +98,23 @@ fun HomeScreen(
     val toggleFocusRequester = remember { FocusRequester() }
     val options = remember(profiles) { smartPoolOptions(profiles) }
     val windowInfo = LocalWindowInfo.current
-    val isWindowFocused = windowInfo.isWindowFocused
-    // How many elements of this screen hold the focus right now. The start focus is only
-    // asked for while nobody has it, so a user navigating with the D-pad keeps his position.
-    var focusedItems by remember { mutableIntStateOf(0) }
-    val onItemFocusChanged: (Boolean) -> Unit = { focused ->
-        focusedItems = (focusedItems + if (focused) 1 else -1).coerceAtLeast(0)
+    // Which elements of this screen hold the focus right now, by id. A map instead of the
+    // counter of report 79 cannot drift when a focused element leaves the composition. The
+    // start focus is only asked for while nobody has it, so a user navigating with the D-pad
+    // keeps his position.
+    val focusedItems = remember { mutableStateMapOf<String, Boolean>() }
+    val onItemFocusChanged: (String, Boolean) -> Unit = { id, focused ->
+        if (focused) focusedItems[id] = true else focusedItems.remove(id)
     }
 
-    // Live decision for the retry loop: a state read outside the composition sees the
-    // current value, so the loop stops as soon as the user takes the focus or the window
-    // loses it.
-    fun startFocusWanted(): Boolean =
-        shouldRequestStartFocus(windowInfo.isWindowFocused, focusedItems > 0)
+    // Live decision for the watchdog: a state read outside the composition sees the current
+    // value, so the watchdog stops as soon as the focus lands, the user takes it, or the
+    // window loses it.
+    fun startFocusWanted(elapsedMillis: Long): Boolean = shouldProbeStartFocus(
+        isWindowFocused = windowInfo.isWindowFocused,
+        hasAnyFocus = focusedItems.isNotEmpty(),
+        elapsedMillis = elapsedMillis,
+    )
 
     SideEffect {
         dpadBack.hasOverlay = false
@@ -116,30 +124,41 @@ fun HomeScreen(
         dpadBack.onFocusToggle = { runCatching { toggleFocusRequester.requestFocus() } }
     }
 
-    // The start focus follows the window focus, not a fixed delay (T11, defect D2, report 78):
-    // the first start after `install -r` showed its first frame later than the 250 ms of
-    // report 77, and the window coming back from the background drops the focus it had
-    // (Compose clears it when the window loses focus and never restores it). Asking again
-    // whenever the window becomes focused and nothing has focus covers the cold start, the
-    // return from MainScreen (the screen is composed anew) and the return from minimize.
-    LaunchedEffect(isWindowFocused) {
-        if (!startFocusWanted()) return@LaunchedEffect
-        retryFocus(shouldRetry = { startFocusWanted() }) {
-            runCatching { toggleFocusRequester.requestFocus() }.isSuccess
-        }
+    // The start focus follows the window focus, not a delay (T11, defect D2, reports 76-80).
+    // `FocusRequester.requestFocus()` of compose-ui 1.13 does not throw while its node is not
+    // attached yet: it prints a warning and returns false, so `runCatching { … }.isSuccess`
+    // counted the very first attempt as a success and the retry window of report 79 never ran
+    // (report 80, scenario 1: a fresh install attaches its first frame later; scenario 3: the
+    // returning window takes the focus later). The watchdog below therefore checks the result
+    // of every request and keeps probing while the window has focus and nothing of the screen
+    // holds it. Every transition of the window focus (`WindowInfo.isWindowFocused` is a
+    // MutableState, updated on `onWindowFocusChanged`) and every return to the foreground
+    // restart its window, which also covers the return from MainScreen (the screen is composed
+    // anew and the composition starts with the current window focus) and the return from
+    // minimize (Compose clears the focus when the window loses it and never restores it).
+    var startFocusTicket by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { windowInfo.isWindowFocused }
+            .distinctUntilChanged()
+            .collect { focused -> if (focused) startFocusTicket++ }
     }
-
-    // Lifecycle fallback for a device where the window focus event does not arrive again:
-    // the same guarded request while the window has focus and nobody else took the focus.
-    val focusScope = rememberCoroutineScope()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (startFocusWanted()) {
-            focusScope.launch {
-                retryFocus(shouldRetry = { startFocusWanted() }) {
-                    runCatching { toggleFocusRequester.requestFocus() }.isSuccess
-                }
-            }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { startFocusTicket++ }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { startFocusTicket++ }
+    LaunchedEffect(startFocusTicket) {
+        if (!startFocusWanted(0L)) return@LaunchedEffect
+        val startedAt = System.currentTimeMillis()
+        val probes = watchStartFocus(shouldProbe = ::startFocusWanted) {
+            runCatching { toggleFocusRequester.requestFocus(FocusDirection.Enter) }
+                .getOrDefault(false)
         }
+        // One line for the /log ring (tag SmartPool, INFO): the timing of the start focus on
+        // the device is otherwise invisible to the acceptance run (report 80, D2).
+        LogUtil.i(
+            SmartPoolConstants.TAG,
+            "[HomeFocus] start focus: probes=$probes, focused=${focusedItems.isNotEmpty()}, " +
+                "windowFocused=${windowInfo.isWindowFocused}, " +
+                "${System.currentTimeMillis() - startedAt} ms since the request started"
+        )
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -172,7 +191,7 @@ fun HomeScreen(
                         .focusRequester(toggleFocusRequester)
                         .onFocusChanged {
                             dpadBack.isFocusOnToggle = it.isFocused
-                            onItemFocusChanged(it.isFocused)
+                            onItemFocusChanged("toggle", it.isFocused)
                         },
                     onClick = onToggleService,
                 )
@@ -206,7 +225,9 @@ fun HomeScreen(
                             HomePoolRow(
                                 remarks = option.remarks,
                                 selected = selected,
-                                onFocusChanged = onItemFocusChanged,
+                                onFocusChanged = { focused ->
+                                    onItemFocusChanged(option.guid, focused)
+                                },
                                 onClick = { onSelectServer(option.guid) }
                             )
                         }
@@ -217,7 +238,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .dpadFocusRing()
-                        .onFocusChanged { onItemFocusChanged(it.isFocused) }
+                        .onFocusChanged { onItemFocusChanged("open-app", it.isFocused) }
                 ) {
                     Text(stringResource(R.string.home_open_app))
                 }
@@ -226,7 +247,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .dpadFocusRing()
-                        .onFocusChanged { onItemFocusChanged(it.isFocused) }
+                        .onFocusChanged { onItemFocusChanged("minimize-app", it.isFocused) }
                 ) {
                     Text(stringResource(R.string.home_minimize))
                 }

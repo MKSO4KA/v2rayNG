@@ -219,4 +219,109 @@ class HomeLayoutFocusTest {
         assertTrue(ok)
         assertEquals(1, calls)
     }
+
+    // --- D2 (report 80): the watchdog keeps the start focus alive until it really lands ------
+
+    @Test
+    fun `a request that returns false without throwing is not a success`() {
+        // compose-ui 1.13: FocusRequester.requestFocus() returns false and prints a warning
+        // while its node is not attached — it does not throw. Report 79 wrapped it into
+        // runCatching{}.isSuccess and stopped after the very first attempt (report 80, D2,
+        // scenarios 1 and 3); the loop reads the boolean result of the request instead.
+        var calls = 0
+        val ok = runBlocking {
+            retryFocus(maxAttempts = 5, delayMillis = 1L) {
+                calls++
+                runCatching { false }.getOrDefault(false)
+            }
+        }
+        assertFalse(ok)
+        assertEquals(5, calls)
+    }
+
+    @Test
+    fun `the watchdog stops as soon as the focus lands`() {
+        var hasFocus = false
+        var probes = 0
+        val made = runBlocking {
+            watchStartFocus(shouldProbe = { !hasFocus }) {
+                probes++
+                if (probes == 3) hasFocus = true
+                probes >= 3
+            }
+        }
+        assertEquals(3, made)
+        assertEquals(3, probes)
+    }
+
+    @Test
+    fun `the watchdog keeps probing a slow cold start until the window of the watchdog ends`() {
+        assertTrue(HomeStartFocusWatchdogMillis >= 10_000L)
+        assertTrue(HomeStartFocusWatchdogStepMillis in 50L..500L)
+        // A fresh install -r attaches its first frame well after the 30 attempts / 2.9 s window
+        // of report 79: the watchdog goes on until the focus lands or its own window expires.
+        var hasFocus = false
+        var probes = 0
+        val lateProbe = HomeStartFocusAttempts + 10
+        val made = runBlocking {
+            watchStartFocus(watchdogMillis = 500L, stepMillis = 1L, shouldProbe = { !hasFocus }) {
+                probes++
+                if (probes == lateProbe) hasFocus = true
+                probes >= lateProbe
+            }
+        }
+        assertEquals(lateProbe, made)
+        assertTrue(hasFocus)
+    }
+
+    @Test
+    fun `the watchdog window is bounded`() {
+        val probes = runBlocking {
+            watchStartFocus(watchdogMillis = 100L, stepMillis = 10L, shouldProbe = { true }) { false }
+        }
+        assertEquals(11, probes)
+    }
+
+    @Test
+    fun `the watchdog makes no probe while the user holds the focus or the window is not focused`() {
+        var probes = 0
+        val made = runBlocking {
+            watchStartFocus(watchdogMillis = 100L, stepMillis = 10L, shouldProbe = { elapsed ->
+                shouldProbeStartFocus(isWindowFocused = true, hasAnyFocus = true, elapsedMillis = elapsed)
+            }) {
+                probes++
+                true
+            }
+        }
+        assertEquals(0, made)
+        assertEquals(0, probes)
+    }
+
+    @Test
+    fun `a watchdog probe needs a focused window, no focus on the screen and a fresh window`() {
+        assertTrue(shouldProbeStartFocus(true, false, 0L))
+        assertTrue(shouldProbeStartFocus(true, false, HomeStartFocusWatchdogMillis))
+        assertFalse(shouldProbeStartFocus(true, false, HomeStartFocusWatchdogMillis + 1))
+        assertFalse(shouldProbeStartFocus(isWindowFocused = false, hasAnyFocus = false, elapsedMillis = 0L))
+        assertFalse(shouldProbeStartFocus(isWindowFocused = true, hasAnyFocus = true, elapsedMillis = 0L))
+    }
+
+    @Test
+    fun `the watchdog gives up at its window and reports every probe it made`() {
+        var probes = 0
+        val made = runBlocking {
+            watchStartFocus(
+                watchdogMillis = 50L,
+                stepMillis = 10L,
+                shouldProbe = { elapsed ->
+                    shouldProbeStartFocus(isWindowFocused = true, hasAnyFocus = false, elapsedMillis = elapsed)
+                },
+            ) {
+                probes++
+                false
+            }
+        }
+        assertEquals(6, made)
+        assertEquals(6, probes)
+    }
 }

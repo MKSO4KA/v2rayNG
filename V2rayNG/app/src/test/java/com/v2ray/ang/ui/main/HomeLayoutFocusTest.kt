@@ -126,4 +126,97 @@ class HomeLayoutFocusTest {
         val window = (HomeStartFocusAttempts - 1) * HomeStartFocusRetryMillis
         assertTrue(window >= 200L)
     }
+
+    // --- D2 (report 78): the start focus follows the window focus, the user keeps his own ---------
+
+    @Test
+    fun `the start focus is asked for only with a focused window and nothing focused`() {
+        // Report 78, D2: the request runs when the window is focused and no element has the focus.
+        assertTrue(shouldRequestStartFocus(isWindowFocused = true, hasAnyFocus = false))
+        // Return from minimize with a pool row still focused (scenario 5): the toggle is not taken back.
+        assertFalse(shouldRequestStartFocus(isWindowFocused = true, hasAnyFocus = true))
+        // Background: a request while the window has no focus is lost again when it comes back.
+        assertFalse(shouldRequestStartFocus(isWindowFocused = false, hasAnyFocus = false))
+        assertFalse(shouldRequestStartFocus(isWindowFocused = false, hasAnyFocus = true))
+    }
+
+    @Test
+    fun `the retry window covers the slow first start after a fresh install`() {
+        // Report 78, scenario 1: a fresh install -r gave its first frame later than the 250 ms of report 77.
+        val window = (HomeStartFocusAttempts - 1) * HomeStartFocusRetryMillis
+        assertTrue(window >= 2000L, "window=$window")
+        assertTrue(window <= 6000L, "window=$window")
+        assertTrue(HomeStartFocusAttempts >= 20, "attempts=$HomeStartFocusAttempts")
+    }
+
+    @Test
+    fun `no attempt is made while the window is not focused`() {
+        var calls = 0
+        val ok = runBlocking {
+            retryFocus(maxAttempts = 5, delayMillis = 10L, shouldRetry = { false }) {
+                calls++
+                true
+            }
+        }
+        assertFalse(ok)
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `the loop stops as soon as the user takes the focus himself`() {
+        var calls = 0
+        var hasAnyFocus = false
+        val ok = runBlocking {
+            // The user walks to a pool row with the D-pad while the loop is still trying.
+            retryFocus(maxAttempts = 20, delayMillis = 10L, shouldRetry = { !hasAnyFocus }) {
+                calls++
+                if (calls == 2) hasAnyFocus = true
+                false
+            }
+        }
+        assertFalse(ok)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `the loop stops on the first success and leaves the rest of the window unused`() {
+        var calls = 0
+        val ok = runBlocking {
+            retryFocus(maxAttempts = 30, delayMillis = 100L, shouldRetry = { true }) {
+                calls++
+                calls == 4
+            }
+        }
+        assertTrue(ok)
+        assertEquals(4, calls)
+    }
+
+    @Test
+    fun `the loop gives up when the window loses its focus in the middle`() {
+        var calls = 0
+        var windowFocused = true
+        val ok = runBlocking {
+            retryFocus(maxAttempts = 20, delayMillis = 10L, shouldRetry = { windowFocused }) {
+                calls++
+                if (calls == 3) windowFocused = false
+                false
+            }
+        }
+        assertFalse(ok)
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun `the defaults of retryFocus are the start focus window`() {
+        // Called without arguments the loop still stops on the first success: no extra requests.
+        var calls = 0
+        val ok = runBlocking {
+            retryFocus {
+                calls++
+                true
+            }
+        }
+        assertTrue(ok)
+        assertEquals(1, calls)
+    }
 }

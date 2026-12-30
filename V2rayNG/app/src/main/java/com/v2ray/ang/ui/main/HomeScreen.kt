@@ -35,8 +35,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.launch
@@ -48,6 +50,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -90,6 +93,20 @@ fun HomeScreen(
     val isDarkTheme = LocalDarkTheme.current
     val toggleFocusRequester = remember { FocusRequester() }
     val options = remember(profiles) { smartPoolOptions(profiles) }
+    val windowInfo = LocalWindowInfo.current
+    val isWindowFocused = windowInfo.isWindowFocused
+    // How many elements of this screen hold the focus right now. The start focus is only
+    // asked for while nobody has it, so a user navigating with the D-pad keeps his position.
+    var focusedItems by remember { mutableIntStateOf(0) }
+    val onItemFocusChanged: (Boolean) -> Unit = { focused ->
+        focusedItems = (focusedItems + if (focused) 1 else -1).coerceAtLeast(0)
+    }
+
+    // Live decision for the retry loop: a state read outside the composition sees the
+    // current value, so the loop stops as soon as the user takes the focus or the window
+    // loses it.
+    fun startFocusWanted(): Boolean =
+        shouldRequestStartFocus(windowInfo.isWindowFocused, focusedItems > 0)
 
     SideEffect {
         dpadBack.hasOverlay = false
@@ -99,18 +116,29 @@ fun HomeScreen(
         dpadBack.onFocusToggle = { runCatching { toggleFocusRequester.requestFocus() } }
     }
 
-    LaunchedEffect(Unit) {
-        // The first frame of a fresh window can race the node attachment: one swallowed
-        // attempt lost the start focus after a fresh install (T11, defect D2, report 76).
-        retryFocus { runCatching { toggleFocusRequester.requestFocus() }.isSuccess }
+    // The start focus follows the window focus, not a fixed delay (T11, defect D2, report 78):
+    // the first start after `install -r` showed its first frame later than the 250 ms of
+    // report 77, and the window coming back from the background drops the focus it had
+    // (Compose clears it when the window loses focus and never restores it). Asking again
+    // whenever the window becomes focused and nothing has focus covers the cold start, the
+    // return from MainScreen (the screen is composed anew) and the return from minimize.
+    LaunchedEffect(isWindowFocused) {
+        if (!startFocusWanted()) return@LaunchedEffect
+        retryFocus(shouldRetry = { startFocusWanted() }) {
+            runCatching { toggleFocusRequester.requestFocus() }.isSuccess
+        }
     }
 
-    // Coming back to the window (app restored from the background, screen woken) restores
-    // the start focus too: the toggle is where a remote expects to start.
+    // Lifecycle fallback for a device where the window focus event does not arrive again:
+    // the same guarded request while the window has focus and nobody else took the focus.
     val focusScope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        focusScope.launch {
-            retryFocus { runCatching { toggleFocusRequester.requestFocus() }.isSuccess }
+        if (startFocusWanted()) {
+            focusScope.launch {
+                retryFocus(shouldRetry = { startFocusWanted() }) {
+                    runCatching { toggleFocusRequester.requestFocus() }.isSuccess
+                }
+            }
         }
     }
 
@@ -142,7 +170,10 @@ fun HomeScreen(
                     diameter = layout.toggleSize,
                     modifier = Modifier
                         .focusRequester(toggleFocusRequester)
-                        .onFocusChanged { dpadBack.isFocusOnToggle = it.isFocused },
+                        .onFocusChanged {
+                            dpadBack.isFocusOnToggle = it.isFocused
+                            onItemFocusChanged(it.isFocused)
+                        },
                     onClick = onToggleService,
                 )
                 Text(
@@ -175,6 +206,7 @@ fun HomeScreen(
                             HomePoolRow(
                                 remarks = option.remarks,
                                 selected = selected,
+                                onFocusChanged = onItemFocusChanged,
                                 onClick = { onSelectServer(option.guid) }
                             )
                         }
@@ -185,6 +217,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .dpadFocusRing()
+                        .onFocusChanged { onItemFocusChanged(it.isFocused) }
                 ) {
                     Text(stringResource(R.string.home_open_app))
                 }
@@ -193,6 +226,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .dpadFocusRing()
+                        .onFocusChanged { onItemFocusChanged(it.isFocused) }
                 ) {
                     Text(stringResource(R.string.home_minimize))
                 }
@@ -305,6 +339,7 @@ private fun HomeVpnButton(
 private fun HomePoolRow(
     remarks: String,
     selected: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     val container = if (selected) MaterialTheme.colorScheme.secondaryContainer
@@ -325,6 +360,7 @@ private fun HomePoolRow(
                 background = container,
                 onClick = onClick
             )
+            .onFocusChanged { onFocusChanged(it.isFocused) }
             .padding(horizontal = 12.dp, vertical = 12.dp)
     )
 }

@@ -106,11 +106,25 @@ fun homeLayout(availableHeight: Dp, reportedBottomInset: Dp): HomeLayout = HomeL
     bottomInset = maxOf(reportedBottomInset, HomeBottomSafeInset),
 )
 
-/** How many times the start focus is asked for before giving up. */
-const val HomeStartFocusAttempts = 6
+/**
+ * How many times the start focus is asked for before giving up. Report 77 stopped after
+ * 250 ms, which the first start after `adb install -r` missed (report 78, D2, scenario 1:
+ * the composition of the freshly installed build attaches later than that), so the window
+ * now spans (30 - 1) × 100 ms = 2.9 s.
+ */
+const val HomeStartFocusAttempts = 30
 
 /** Pause between two start-focus attempts, ms. */
-const val HomeStartFocusRetryMillis = 50L
+const val HomeStartFocusRetryMillis = 100L
+
+/**
+ * Pure decision: the start focus is asked for only while the window itself has focus and
+ * nothing of the start screen has focus. A user who already walked to a pool row or to one
+ * of the two buttons with the D-pad keeps that focus — the toggle is not taken back from
+ * under him (report 78, D2, scenario 5: the pool row keeps the focus).
+ */
+fun shouldRequestStartFocus(isWindowFocused: Boolean, hasAnyFocus: Boolean): Boolean =
+    isWindowFocused && !hasAnyFocus
 
 /**
  * Asks for the start focus up to [maxAttempts] times, sleeping [delayMillis] between the
@@ -119,15 +133,18 @@ const val HomeStartFocusRetryMillis = 50L
  * `FocusRequester.requestFocus()` throws "FocusRequester is not initialized" on the first
  * frame of a freshly created window; with a single swallowed attempt the start focus was
  * lost right after a fresh install, and a remote had nothing to press (T11, defect D2,
- * report 76).
+ * report 76). [shouldRetry] is checked before every attempt: the loop stops as soon as the
+ * window is no longer focused or the user has navigated away from the start position.
  */
 suspend fun retryFocus(
     maxAttempts: Int = HomeStartFocusAttempts,
     delayMillis: Long = HomeStartFocusRetryMillis,
+    shouldRetry: () -> Boolean = { true },
     focus: () -> Boolean,
 ): Boolean {
     if (maxAttempts <= 0) return false
     repeat(maxAttempts) { attempt ->
+        if (!shouldRetry()) return false
         if (focus()) return true
         if (attempt < maxAttempts - 1) delay(delayMillis)
     }

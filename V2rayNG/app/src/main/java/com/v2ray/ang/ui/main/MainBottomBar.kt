@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +66,7 @@ fun MainBottomBar(
     val scope = rememberCoroutineScope()
     val rotationAnim = remember { Animatable(0f) }
     var toggleFocused by remember { mutableStateOf(false) }
+    val view = LocalView.current
 
     LaunchedEffect(isRunning) {
         if (!isRunning) {
@@ -85,6 +87,19 @@ fun MainBottomBar(
             delayMillis = FabStartFocusRetryMillis,
             shouldRetry = { !toggleFocused },
         ) {
+            // T11, Н4 (report 85: the FAB without a focus ring after `install -r` and after
+            // `am force-stop`): a request of a node is refused while the compose view has no
+            // Android focus of its own (`FocusTransactionsKt.performRequestFocus` asks the owner
+            // for it first), and the framework refuses that focus in touch mode — the window of a
+            // phone that was just touched stays there. `requestFocusFromTouch()` leaves the touch
+            // mode, so the request below can take the focus of the view and of the FAB.
+            if (!view.hasFocus()) {
+                runCatching {
+                    if (!view.isFocusable) view.isFocusable = true
+                    if (!view.isFocusableInTouchMode) view.isFocusableInTouchMode = true
+                    view.requestFocusFromTouch()
+                }
+            }
             runCatching { focusRequester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
         }
     }

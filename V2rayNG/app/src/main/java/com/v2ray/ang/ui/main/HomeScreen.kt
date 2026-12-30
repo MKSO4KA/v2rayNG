@@ -151,19 +151,31 @@ fun HomeScreen(
     LaunchedEffect(startFocusTicket) {
         if (!startFocusWanted(0L)) return@LaunchedEffect
         val startedAt = System.currentTimeMillis()
-        // Report 82, D2 scenario 3: `AndroidComposeView.onFocusChanged(false)` releases the
-        // focus of the whole screen (`FocusOwner.releaseFocus()`), and a focus request that is
-        // refused leaves the owner where the next one is refused as well. A forced clear starts
-        // the watchdog from "nothing focused" and drops a focus target that has left the
-        // composition; with nothing focused it changes nothing (`FocusOwnerImpl.clearFocus`).
-        runCatching { focusManager.clearFocus(force = true) }
+        // Report 86, D2 scenarios 1 and 3: the `focusManager.clearFocus(force = true)` of report 82
+        // is gone from here. In compose-ui 1.13 it ends in `FocusOwnerImpl.clearOwnerFocus()` ->
+        // `AndroidComposeView.clearOwnerFocus()` -> `ViewGroup.clearFocus()`, which drops the Android
+        // focus of the compose view itself — the very value the [HomeFocus] line prints as
+        // `viewFocused` — and nothing gives it back (the probe below explains why).
         var stats = StartFocusStats()
         val probes = watchStartFocus(shouldProbe = ::startFocusWanted) {
             // The owner accepts a focus request of a node only while its Android view holds the
-            // focus: `FocusTransactions.performRequestFocus` asks `AndroidComposeView` for the
-            // owner focus first and answers false when that request is refused. After the
-            // window comes back the view focus is not always restored, so it is asked for here.
-            if (!view.hasFocus()) runCatching { view.requestFocus() }
+            // focus: `FocusTransactionsKt.performRequestFocus` asks the owner for it first
+            // (`AndroidComposeView.requestOwnerFocus` = `isFocused()` or `super.requestFocus`), so a
+            // view without the Android focus refuses every probe (report 85: requestAccepted=0,
+            // focused=[], while the window was focused). compose-ui 1.13 with
+            // `isBypassUnfocusableComposeViewEnabled` no longer takes the view focus from
+            // `view.requestFocus()` (it only runs a compose focus search), therefore the request is
+            // repeated here and `requestFocusFromTouch()` is the fallback — it also leaves the touch
+            // mode of the window, where the framework refuses the focus of a view.
+            if (shouldAskViewFocus(view.hasFocus(), windowInfo.isWindowFocused)) {
+                stats = stats.plusViewFocusAsk()
+                runCatching {
+                    if (!view.isFocusable) view.isFocusable = true
+                    if (!view.isFocusableInTouchMode) view.isFocusableInTouchMode = true
+                    view.requestFocus()
+                    if (!view.hasFocus()) view.requestFocusFromTouch()
+                }
+            }
             val outcome = probeStartFocus(
                 requestFocus = {
                     runCatching { toggleFocusRequester.requestFocus(FocusDirection.Enter) }
@@ -180,16 +192,39 @@ fun HomeScreen(
             outcome != StartFocusOutcome.NONE
         }
         // One line for the /log ring (tag SmartPool, INFO): the timing of the start focus on
-        // the device is otherwise invisible to the acceptance run (report 80, D2).
+        // the device is otherwise invisible to the acceptance run (report 80, D2). Report 85,
+        // observation O1: the line is written for a start focus that landed as well, so an
+        // acceptance run can tell a success from the 81-probe failure in /log.
+        val counters = stats.copy(probes = probes)
+        val focused = focusedItems.keys.toList()
+        val windowFocused = windowInfo.isWindowFocused
+        val viewFocused = view.hasFocus()
+        val viewSelfFocused = view.isFocused()
+        val focusOwner = focusOwnerName(view.rootView.findFocus(), view)
+        val elapsedMillis = System.currentTimeMillis() - startedAt
         LogUtil.i(
             SmartPoolConstants.TAG,
-            startFocusLogLine(
-                stats = stats.copy(probes = probes),
-                focused = focusedItems.keys.toList(),
-                windowFocused = windowInfo.isWindowFocused,
-                viewFocused = view.hasFocus(),
-                elapsedMillis = System.currentTimeMillis() - startedAt,
-            )
+            if (focused.isEmpty()) {
+                startFocusLogLine(
+                    stats = counters,
+                    focused = focused,
+                    windowFocused = windowFocused,
+                    viewFocused = viewFocused,
+                    elapsedMillis = elapsedMillis,
+                    viewSelfFocused = viewSelfFocused,
+                    focusOwner = focusOwner,
+                )
+            } else {
+                startFocusOkLogLine(
+                    stats = counters,
+                    focused = focused,
+                    windowFocused = windowFocused,
+                    viewFocused = viewFocused,
+                    elapsedMillis = elapsedMillis,
+                    viewSelfFocused = viewSelfFocused,
+                    focusOwner = focusOwner,
+                )
+            }
         )
     }
 

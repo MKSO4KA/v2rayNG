@@ -450,4 +450,77 @@ class HomeLayoutFocusTest {
         assertFalse(accepted)
         assertEquals(2, attempts)
     }
+
+    // --- report 86, D2-ост: the Android focus of the compose view -----------------------------
+
+    @Test
+    fun `the view focus is asked for only while the window is focused and the view lost it`() {
+        assertTrue(shouldAskViewFocus(viewHasFocus = false, windowFocused = true))
+        assertFalse(shouldAskViewFocus(viewHasFocus = true, windowFocused = true))
+        assertFalse(shouldAskViewFocus(viewHasFocus = false, windowFocused = false))
+        assertFalse(shouldAskViewFocus(viewHasFocus = true, windowFocused = false))
+    }
+
+    @Test
+    fun `the counters of the watchdog count the requests of the Android view focus`() {
+        val base = StartFocusStats()
+        assertEquals(0, base.viewFocusAsks)
+        val asked = base.plusViewFocusAsk().plusViewFocusAsk().plus(StartFocusOutcome.NONE)
+        assertEquals(2, asked.viewFocusAsks)
+        assertEquals(1, asked.probes)
+        assertEquals(0, asked.requestAccepted)
+    }
+
+    @Test
+    fun `the HomeFocus line names the view focus requests, the self focus and the focus owner`() {
+        val line = startFocusLogLine(
+            stats = StartFocusStats(probes = 3, requestAccepted = 1, viewFocusAsks = 3),
+            focused = listOf("toggle"),
+            windowFocused = true,
+            viewFocused = true,
+            elapsedMillis = 420L,
+            viewSelfFocused = true,
+            focusOwner = "composeView",
+        )
+        assertTrue(line.startsWith("[HomeFocus] start focus: "), line)
+        assertTrue(line.contains("probes=3"), line)
+        assertTrue(line.contains("requestAccepted=1"), line)
+        assertTrue(line.contains("viewFocusAsks=3"), line)
+        assertTrue(line.contains("windowFocused=true"), line)
+        assertTrue(line.contains("viewFocused=true"), line)
+        assertTrue(line.contains("viewSelfFocused=true"), line)
+        assertTrue(line.contains("focusOwner=composeView"), line)
+        assertTrue(line.contains("420 ms since the request started"), line)
+    }
+
+    @Test
+    fun `a start focus that landed has its own ok line with the same fields`() {
+        val line = startFocusOkLogLine(
+            stats = StartFocusStats(probes = 1, requestAccepted = 1, viewFocusAsks = 1),
+            focused = listOf("toggle"),
+            windowFocused = true,
+            viewFocused = true,
+            elapsedMillis = 15L,
+            viewSelfFocused = true,
+            focusOwner = "composeView",
+        )
+        assertTrue(line.startsWith("[HomeFocus] start focus ok: "), line)
+        assertTrue(line.contains("probes=1"), line)
+        assertTrue(line.contains("requestAccepted=1"), line)
+        assertTrue(line.contains("moveFallbacks=0"), line)
+        assertTrue(line.contains("viewFocusAsks=1"), line)
+        assertTrue(line.contains("focused=[toggle]"), line)
+        assertTrue(line.contains("windowFocused=true"), line)
+        assertTrue(line.contains("viewFocused=true"), line)
+        assertTrue(line.contains("15 ms since the request started"), line)
+        assertFalse(line.contains("SnapshotMapKeySet"), line)
+    }
+
+    @Test
+    fun `the focus owner name tells the compose view from no owner and from a foreign view`() {
+        val compose = Any()
+        assertEquals("composeView", focusOwnerName(compose, compose))
+        assertEquals("none", focusOwnerName(null, compose))
+        assertEquals("Object", focusOwnerName(Any(), compose))
+    }
 }

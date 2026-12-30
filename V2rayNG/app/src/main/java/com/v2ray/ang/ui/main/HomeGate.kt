@@ -192,6 +192,7 @@ data class StartFocusStats(
     val probes: Int = 0,
     val requestAccepted: Int = 0,
     val moveFallbacks: Int = 0,
+    val viewFocusAsks: Int = 0,
 )
 
 /** Adds the outcome of one probe to the counters. */
@@ -203,12 +204,34 @@ fun StartFocusStats.plus(outcome: StartFocusOutcome): StartFocusStats = copy(
         else 0,
 )
 
+/** Counts one request of the Android focus of the compose view (`AndroidComposeView`). */
+fun StartFocusStats.plusViewFocusAsk(): StartFocusStats = copy(viewFocusAsks = viewFocusAsks + 1)
+
+/**
+ * Pure decision: ask the Android view of the composition for its Android focus.
+ *
+ * Report 85, D2 scenarios 1 and 3: `windowFocused=true`, but `viewFocused=false` — the window had
+ * the focus while `AndroidComposeView` had lost its own (`View.hasFocus()`). In compose-ui 1.13
+ * `ComposeUiFlags.isBypassUnfocusableComposeViewEnabled` is on, so `AndroidComposeView.requestFocus`
+ * is `requestFocusBypassUnfocusableComposeView`: it only runs a compose focus search and does not
+ * take the Android view focus by itself. The Android focus is asked for only while the window has
+ * the focus — a view of a window that is not focused cannot take it.
+ */
+fun shouldAskViewFocus(viewHasFocus: Boolean, windowFocused: Boolean): Boolean =
+    windowFocused && !viewHasFocus
+
 /**
  * The single `[HomeFocus]` line of the /log ring (report 82, D2 scenario 3): the watchdog of
  * report 81 printed `probes=81, focused=false, windowFocused=true` and proved that no request
  * was accepted, but not **why** — the counters of [StartFocusStats] now separate "the
  * FocusRequester answered false" from "the request was accepted and the focus did not land",
  * and the Android view focus names the refused owner focus of `AndroidComposeView`.
+ *
+ * Report 86: the line also names how many times the Android focus of the view was asked for
+ * ([StartFocusStats.viewFocusAsks]), whether the view itself is focused (`view.isFocused()`, as
+ * opposed to [viewFocused] = `view.hasFocus()`) and which Android view of the window does hold
+ * the focus (`view.rootView.findFocus()`), so the next acceptance run can tell a lost view focus
+ * from a focus that another view of the window took.
  */
 fun startFocusLogLine(
     stats: StartFocusStats,
@@ -216,12 +239,50 @@ fun startFocusLogLine(
     windowFocused: Boolean,
     viewFocused: Boolean,
     elapsedMillis: Long,
+    viewSelfFocused: Boolean = false,
+    focusOwner: String = "",
 ): String =
     "[HomeFocus] start focus: probes=${stats.probes}, " +
         "requestAccepted=${stats.requestAccepted}, moveFallbacks=${stats.moveFallbacks}, " +
+        "viewFocusAsks=${stats.viewFocusAsks}, " +
         "focused=${focused.toList()}, windowFocused=$windowFocused, " +
-        "viewFocused=$viewFocused, " +
+        "viewFocused=$viewFocused, viewSelfFocused=$viewSelfFocused, " +
+        "focusOwner=$focusOwner, " +
         "$elapsedMillis ms since the request started"
+
+/**
+ * The `[HomeFocus]` line of a start focus that landed (report 85, observation O1): the watchdog
+ * used to print only its failures, so an acceptance run could not confirm the counters, the view
+ * focus and the focus owner of a successful start. The fields are the ones of
+ * [startFocusLogLine]; the outcome `ok` in the prefix tells the two lines apart in /log.
+ */
+fun startFocusOkLogLine(
+    stats: StartFocusStats,
+    focused: Collection<String>,
+    windowFocused: Boolean,
+    viewFocused: Boolean,
+    elapsedMillis: Long,
+    viewSelfFocused: Boolean = false,
+    focusOwner: String = "",
+): String =
+    "[HomeFocus] start focus ok: probes=${stats.probes}, " +
+        "requestAccepted=${stats.requestAccepted}, moveFallbacks=${stats.moveFallbacks}, " +
+        "viewFocusAsks=${stats.viewFocusAsks}, " +
+        "focused=${focused.toList()}, windowFocused=$windowFocused, " +
+        "viewFocused=$viewFocused, viewSelfFocused=$viewSelfFocused, " +
+        "focusOwner=$focusOwner, " +
+        "$elapsedMillis ms since the request started"
+
+/**
+ * Name of the Android view that holds the focus of the window, for the `[HomeFocus]` line: the
+ * simple class name of [focusOwner], or `none` when no view of the window holds the focus. The
+ * Compose view itself is named `composeView` (its own class name is an implementation detail).
+ */
+fun focusOwnerName(focusOwner: Any?, composeView: Any?): String = when {
+    focusOwner == null -> "none"
+    focusOwner === composeView -> "composeView"
+    else -> focusOwner.javaClass.simpleName
+}
 
 /**
  * Asks for the start focus up to [maxAttempts] times, sleeping [delayMillis] between the

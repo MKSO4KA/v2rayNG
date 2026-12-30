@@ -5,6 +5,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -126,6 +127,29 @@ class MainActivity : HelperBaseComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val profiles = loadSmartPoolProfiles()
             withContext(Dispatchers.Main) { smartPoolProfiles = profiles }
+        }
+    }
+
+    /**
+     * T11, defect D2 (report 85, scenarios 1 and 3; report 86): the window comes back and Compose
+     * sees the window focus, but the view of the composition has no Android focus of its own
+     * (`viewFocused=false` in the `[HomeFocus]` line) — the framework gives the focus to the first
+     * focusable view only on the first traversal of a window, and in touch mode it refuses a focus
+     * request of the compose view. This callback is the moment the window gains the focus, so the
+     * request is repeated here: `requestFocusFromTouch()` also leaves the touch mode of the window,
+     * and the request for the focus of the content view then finds the compose view. The focus is
+     * asked for only while no view of the window holds it, so the focus of the user is never taken.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        val content = window?.decorView?.findViewById<View>(android.R.id.content) ?: return
+        content.post {
+            if (content.hasFocus()) return@post
+            runCatching {
+                content.requestFocusFromTouch()
+                if (!content.hasFocus()) content.requestFocus()
+            }
         }
     }
 

@@ -356,3 +356,225 @@ Trace: `tmp-agents/trace-89.md`. Предыдущий отчёт: `docs/reports/
 
 **Тулчейн не менялся** (Q-2): agp 9.4.1 / kotlin 2.4.20 / composeBom 2026.09.00 / Gradle 9.8.0 /
 coil 3.6.3 / compileSdk 37 / NDK 28.2.13676358, версия `750`/`2.3.10`, флейворы наши.
+
+## Партия 2 (T12-12 + T12-14 + T12-13)
+
+Дата: 2026-12-30. Ветка `clean-core-upstream-20261230`, HEAD `898eb916`, дерево чистое до старта.
+Только правки в рабочем дереве, **без коммита**; устройство `ca8fcf7` не трогалось; тулчейн не
+поднимался (agp 9.4.1 / kotlin 2.4.20 / BOM 2026.09.00 / Gradle 9.8.0 / coil 3.6.3 / compileSdk 37).
+Запрещённое clean-core не возвращалось, новых зависимостей нет.
+
+### 8.1. T12-12, D87-1 — строка `[HomeFocus] start focus ok` в `/log`
+
+**Причина (подтверждена по коду):** `ui/main/HomeScreen.kt` начинал эффект стартового фокуса с
+`if (!startFocusWanted(0L)) return@LaunchedEffect`. `startFocusWanted(0)` = `shouldProbeStartFocus(0)` =
+`windowFocused && !hasAnyFocus`, т.е. эффект молча выходил именно тогда, когда фокус **уже** стоял на
+экране — а на устройстве его обычно поднимает нудж `MainActivity.onWindowFocusChanged(hasFocus=true)`
+(`android.R.id.content`) ещё до старта эффекта. Плюс тикеты `startFocusTicket` (ON_START, ON_RESUME,
+смена фокуса окна) отменяют предыдущую итерацию эффекта в `delay()` сторожа, и строка не пишется
+вообще.
+
+**Правка (минимальная, чистое ядро — `HomeGate.kt`):**
+
+- `HomeGate.kt`: новый чистый тип `enum class StartFocusLogOutcome { OK, FAILURE, NONE }`,
+  `startFocusLogOutcome(focused, okLogged)` (фокус есть и ещё не писали → `OK`; фокус есть и уже
+  писали → `NONE`; фокуса нет → `FAILURE`) и `startFocusOutcomeLogLine(outcome, stats, focused,
+  windowFocused, viewFocused, elapsedMillis, viewSelfFocused, focusOwner): String?` — формат ok-строки
+  прежний (`startFocusOkLogLine`, поля `probes/requestAccepted/moveFallbacks/viewFocusAsks/focused/
+  windowFocused/viewFocused/viewSelfFocused/focusOwner/N ms`), отказ — прежняя `startFocusLogLine`.
+- `HomeScreen.kt`: эффект больше не выходит при уже стоящем фокусе — пропускает только окно без
+  фокуса (`if (!windowInfo.isWindowFocused) return@LaunchedEffect`); тогда сторож делает 0 пробов и
+  пишет ровно одну ok-строку («фокус поднял нудж», `probes=0`). Флаг `startFocusOkLogged`
+  (`remember { mutableStateOf(false) }`) держит ok-строку **одной на эпизод**: тикеты одного старта
+  её не дублируют, а сброс идёт при потере фокуса окна (сворачивание) — на возврате экрана снова
+  одна ok-строка. Строка отказа пишется как раньше.
+- Поведение фокуса не менялось: `startFocusWanted`/`shouldRequestStartFocus`/`shouldProbeStartFocus`,
+  сторож `watchStartFocus`, `retryFocus`, `probeStartFocus`, `plusViewFocusAsk`, `dpad`-рамка,
+  нудж `MainActivity.onWindowFocusChanged` — без изменений; `SideEffect` с `DpadBackController`
+  не тронут.
+
+**Тесты (JVM, `app/src/test/.../ui/main/HomeLayoutFocusTest.kt`, +5):**
+
+1. `a start focus that has landed writes exactly one ok line per episode` — `OK` затем `NONE`.
+2. `an episode without focus keeps the failure line of report 82` — `FAILURE` при обоих `okLogged`.
+3. `the ok line of an episode raised by the window nudge names every field of report 85` — ok-строка
+   с `probes=0`, `focused=[toggle]`, `focusOwner=composeView`, `0 ms…`.
+4. `an episode whose focus never landed writes the failure line and not the ok line` — отказ
+   (`probes=81`, `focused=[]`, без `start focus ok`).
+5. `an episode that already wrote its ok line gets no second line` — `NONE` → `null`.
+
+### 8.2. T12-12, C10 — двухступенчатый Back при VPN выкл (проверка по коду)
+
+Дефекта нет. `ui/compose/DpadBackPolicy.kt`: `BackContext` не содержит состояния сервиса
+(`hasOverlay`, `isDrawerOpen`, `isFocusOnToggle`, `isHomeScreen`, `canReturnHome`), `resolveBack`
+не читает ни `isRunning`, ни VPN/настройки (грепом по `ui/compose/*.kt` — 0 вхождений
+`isRunning|isVpn|PREF_VPN`). Значит политика (`overlay → drawer → focus toggle → ReturnHome →
+MoveTaskToBack`; на HomeScreen — сразу `MoveTaskToBack`) от VPN не зависит и при VPN выкл работает
+так же. Покрытие — `DpadBackPolicyTest` (16 тестов, в т.ч. «start screen minimizes on the first
+back», «main screen opened from the start screen returns home at the root»). Кода не менял.
+
+### 8.3. T12-12, C11 — переключатель «Передавать конфиги Gist» с пульта (проверка по коду)
+
+Дефекта нет. `ui/main/NearbySharingScreen.kt`: `NearbyGistToggle` рисуется в основном столбце
+всегда (не за гейтом стадии), `Switch(checked=…, onCheckedChange=…, enabled=idle)` —
+`Material3 Switch` с `onCheckedChange != null` сам focusable (`Modifier.toggleable`), на нём
+`Modifier.dpadFocusRing()`; он идёт в порядке фокуса сразу за кнопкой «Принять» (`dpadFocusRing`),
+стартовый фокус экрана — на кнопке «Отправить» (`sendFocusRequester`, `LaunchedEffect`) — не тронут.
+`DPAD_CENTER`/Enter по сфокусированному `Switch` даёт `clickable`-обработку (toggle). Кода не
+менял.
+
+### 8.4. T12-12, «Настройки» с пульта (C13 отчёта 87)
+
+**Найдено:** `ui/settings/SettingsActivity.kt` не имел ни стартового фокуса, ни нуджа фокуса окна
+(в отличие от `MainActivity.onWindowFocusChanged`, отчёт 86) — на пульте, где окно в touch mode и
+фокус не отдан фреймворком, экран «Настройки» был без точки входа для D-pad.
+
+**Правка (минимальная):**
+
+- `SettingsActivity.kt`: `override fun onWindowFocusChanged(hasFocus)` — тот же нудж
+  `content.requestFocusFromTouch()` (`android.R.id.content`), что в `MainActivity`; в
+  `SettingsScreen` — `FocusRequester` + `LaunchedEffect(Unit) { retryFocus(shouldRetry = { !hasAnyFocus })
+  { runCatching { startFocusRequester.requestFocus() }.getOrDefault(false) } }`; `hasAnyFocus`
+  снимается с `Modifier.onFocusChanged { hasAnyFocus = it.hasFocus }` на `Column` (пользователь,
+  уже ушедший по списку, фокус не теряет). `retryFocus` — существующий чистый хелпер из
+  `ui/main/HomeGate.kt` (без нового кода).
+- `SettingsUiGroups.kt`: `UiSettingsGroup(..., modifier: Modifier = Modifier)` передаёт модификатор в
+  `CollapsiblePreferenceGroupHeader` — стартовый фокус получает заголовок первой группы «UI»,
+  `dpad_down` от него идёт по строкам.
+
+Тест на чистую часть невозможен (вся правка — Compose/Android-фокус); JVM-часть (`retryFocus`)
+уже покрыта (`HomeLayoutFocusTest`: «the FAB start focus keeps asking…», «the FAB start focus stops
+as soon as the triangle holds the focus»). Проверка на устройстве — этап 3 (отчёт 90).
+
+### 8.5. T12-12, C12 — профиль с routing pack `packs=1` (проверка по коду)
+
+Дефекта нет (как и в отчётах 82/87). `smartpool/SmartPoolRoutingPlan.kt`: `applySelection()` при
+непустом `smartPoolRoutingPackIds` пишет `LogUtil.i(SmartPoolConstants.TAG, "SmartPool: routing packs
+applied: packs=…, selected=…, added=…, dropped=…, capped=…")`; `rulesFor()` вызывает
+`applySelection` (`SmartPoolManager.kt:201`, `core/CoreConfigCustomBuilder.kt:22`), а
+`statusSummary()` (`SmartPoolManager.kt:297`) кладёт `packs`/`rules` в `routingSummary`, которое
+`SmartPoolStatusServer.kt:353` отдаёт как `/status.routing`. На старте отчёта 87 `routing={packs:0,
+rules:0}` — это профиль без выбранного пака, а не дефект. Кода не менял.
+
+### 8.6. T12-14 — версия приложения (Q-3)
+
+- `V2rayNG/app/build.gradle.kts:16-17`: `versionCode = 769`, `versionName = "2.4.9"`.
+- Схема флейворов не менялась и даёт растущие коды: fdroid `5_000_000 + 100*versionCode + abi` →
+  arm64-v8a **5_076_901** (было 5_075_001, на устройстве fdroid 2.3.10/750), tv
+  `1_000_000*4 + versionCode` → **4_000_769** (было 4_000_750, на устройстве tv 2.3.10/4000750) —
+  `adb install -r` пройдёт.
+- Отображаемая версия берётся из `BuildConfig.VERSION_NAME` (`ui/AboutActivity.kt:64`,
+  `util/HttpUtil.kt:62` UA), строк «2.3.10» в `res/values*/strings.xml` и в Kotlin-коде приложения
+  **нет** (грепы по `res/**/*.xml` и `src/main/**/*.kt`: только fallback
+  `smartpool/crash/CrashReportPayload.kt:20 getOrDefault("2.3.10")`, который трогать не стал —
+  значение подставляется только если `BuildConfig` недоступен, тесты задают `appVersionName`
+  явно).
+- Имена APK после сборки (блок `applicationVariants.all` не менялся):
+  `v2rayNG_2.4.9-fdroid_arm64-v8a.apk`, `v2rayNG_2.4.9_arm64-v8a.apk` — см. §8.9.
+
+### 8.7. T12-13 — инфра
+
+- **`Makefile`: guard «AAR ↔ сабмодуль» (по мотивам upstream `16268645`, #6608).** Добавлены
+  переменные `SUBMODULE_CORE_POINTER` (`git ls-tree HEAD AndroidLibXrayLite`), `SUBMODULE_CORE_HEAD`
+  (`git -C AndroidLibXrayLite rev-parse HEAD`), `AAR_STAMP = V2rayNG/app/libs/libv2ray.aar.commit`
+  и цель `guard_aar` (`.PHONY`), включённая в `deploy: guard_aar`:
+  - указатель сабмодуля ≠ записанному в родителе → `[FATAL]` + exit 1 (подсказка `git add AndroidLibXrayLite`);
+  - `libv2ray.aar` нет → `[WARN]`;
+  - штампа `.commit` нет (AAR принесён руками) → `[WARN]`, при `AAR_GUARD_STRICT=1` → `[FATAL]`;
+  - штамп ≠ `HEAD` сабмодуля → `[FATAL]` («APK повезёт чужое ядро; пересоберите `make core`»);
+  - штамп совпал → `[OK]`.
+  `make core` после успешной сборки пишет штамп `$(APP_LIBS_DIR)/libv2ray.aar.commit`
+  (`git -C AndroidLibXrayLite rev-parse HEAD`), `make deploy` перештамповывает его при копировании
+  AAR, `make clean` штамп удаляет.
+- **Проверки Makefile (msys bash):** `make -n core` — exit 0; `make -n deploy` — exit 0 (guard
+  печатается первым); реальный `make guard_aar` на текущем дереве — `[WARN]` про отсутствующий
+  штамп у существующего AAR, exit 0; с подложенным ложным штампом `deadbeef…` —
+  `[FATAL] libv2ray.aar was built from deadbeef…, the submodule is at 00e805b…` + `Error 1`
+  (тестовый штамп удалён).
+- **`docs/state/u1.md`:** «xray-core v26.11.9» → «xray-core v26.12.22 `cb0b20ee851d`» (4 места:
+  §решения п.2, U1-4 в батче A — с пояснением, что `v26.11.9` был предыдущим коммитом `b5a3770`,
+  и две исторические ссылки на ядро). `docs/state/t12.md` — фактические версии уточнены в секции
+  партии 2: сабмодуль `00e805b` = `v26.12.22` (`git describe --tags` = `v26.12.22`, он же
+  `v26.12.22-8-g00e805b` при `describe` без тега), xray-core `v26.12.22` (`cb0b20ee851d`).
+
+### 8.8. Проверки партии 2 (числа из артефактов)
+
+| Проверка | Результат |
+|---|---|
+| `git status --short` | 8 `M`: `Makefile`, `V2rayNG/app/build.gradle.kts`, `HomeGate.kt`, `HomeScreen.kt`, `SettingsActivity.kt`, `SettingsUiGroups.kt`, `HomeLayoutFocusTest.kt`, `docs/state/u1.md` (+ этот отчёт и `docs/state/t12.md`) |
+| UNIT `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` | **BUILD SUCCESSFUL** (2m38s); XML `test-results/testFdroidDebugUnitTest/*.xml`: **128 наборов / 806 тестов / 0 failures / 0 errors / 1 skipped** (было 128/801; +5 тестов D87-1) |
+| Линт `:app:lintFdroidDebug` | **BUILD SUCCESSFUL** (4m52s); `lint-results-fdroidDebug.txt`: **0 errors / 287 warnings** (порог 287) |
+| APK `:app:assembleFdroidDebug :app:assembleTvDebug` | **BUILD SUCCESSFUL** (8m03s): имена `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` (33 210 339 Б, 00:51:11), `v2rayNG_2.4.9_arm64-v8a.apk` (33 210 275 Б, 00:56:41); versionCode fdroid arm64 **5_076_901**, tv **4_000_769** |
+| Грепы 7 запретов по изменённым файлам | 0 (`POLICYGROUP|policyGroup`, `res/layout`, `*Binding`, `BaseActivity`, `V2RayVpnService`, `V2rayConfigManager`, `V2RayServiceManager`, `V2RayServiceManager`, `VpnService.protect()`, `println(` — 0; единственное совпадение `DIAG` — уже существовавшая строка `SmartSubscriptionLiveDiagnosticsTest` в `Makefile:306`, не из этой партии) |
+| `python -m unittest discover -s scripts/ui -p "test_app_ui.py"` | 103 OK (обвязка не тронута) |
+
+### 8.9. APK
+
+- `:app:assembleFdroidDebug :app:assembleTvDebug` → **BUILD SUCCESSFUL in 8m 03s**
+  (82 actionable tasks: 16 executed, 66 up-to-date; сборка шла сразу после UNIT-прогона
+  `--rerun-tasks`, поэтому dex пересобирались целиком).
+- Имена, размеры и время записи (локальное, 2026-12-31):
+
+  | APK | Размер, Б | Время |
+  |---|---|---|
+  | `fdroid/debug/v2rayNG_2.4.9-fdroid_arm64-v8a.apk` | 33 210 339 | 00:51:11 |
+  | `fdroid/debug/v2rayNG_2.4.9-fdroid_armeabi-v7a.apk` | 33 982 579 | 00:51:11 |
+  | `fdroid/debug/v2rayNG_2.4.9-fdroid_x86.apk` | 34 981 671 | 00:51:11 |
+  | `fdroid/debug/v2rayNG_2.4.9-fdroid_x86_64.apk` | 34 511 453 | 00:51:59 |
+  | `fdroid/debug/v2rayNG_2.4.9-fdroid_universal.apk` | 78 638 120 | 00:51:36 |
+  | `tv/debug/v2rayNG_2.4.9_arm64-v8a.apk` | 33 210 275 | 00:56:41 |
+  | `tv/debug/v2rayNG_2.4.9_armeabi-v7a.apk` | 33 982 515 | 00:56:45 |
+  | `tv/debug/v2rayNG_2.4.9_x86.apk` | 34 981 611 | 00:56:35 |
+  | `tv/debug/v2rayNG_2.4.9_x86_64.apk` | 34 511 393 | 00:56:39 |
+  | `tv/debug/v2rayNG_2.4.9_universal.apk` | 78 638 060 | 00:56:45 |
+
+- `output-metadata.json`: fdroid arm64 `versionCode=5076901`, v7a 5076902, x86_64 5076903, x86
+  5076904, universal 5076900 (схема `5_000_000 + 100*769 + abi`); tv все ABI `versionCode=4000769`
+  (схема `1_000_000*4 + 769`). Обе версии выше установленных на `ca8fcf7` (fdroid 2.3.10/750 →
+  5_075_001, tv 2.3.10/4000750) → `adb install -r` пройдёт.
+- Содержимое APK проверено (zipfile): 638 записей, `lib/arm64-v8a/libgojni.so` 35 702 168 Б
+  (сжато 13 444 410), `classes*.dex` 20 файлов, `assets/` совпадает с `src/main/assets`
+  (`v2ray_config.json`, `v2ray_config_with_tun.json`, `open_source_licenses.html`,
+  `PublicSuffixDatabase.list`).
+- Размеры меньше базлайна партии 1 (fdroid arm64 33 210 339 vs 34 625 380; tv arm64 33 210 275 vs
+  33 790 169) — dex пересобраны с нуля после `--rerun-tasks` (инкрементальный debug-dex рос от
+  прогона к прогону); содержимое (ядро, assets) на месте, к правкам партии отношения не имеет.
+
+### 8.10. Отклонения и решения
+
+- **D11.** Ok-строка `[HomeFocus] start focus ok` пишется **один раз на эпизод фокуса**: тикеты
+  ON_START/ON_RESUME/окно в одном старте её не дублируют; при сворачивании (окно теряет фокус)
+  эпизод закрывается, и возврат экрана даёт новую одну ok-строку. Строка отказа (`[HomeFocus] start
+  focus: …`) осталась как была и пишется при каждом неуспешном эпизоде.
+- **D12.** D87-1 сделан целиком на стороне `HomeScreen`: `MainActivity` не менялся (нудж фокуса окна
+  остаётся как есть). Формат строки не менялся — поля те же, что требовались.
+- **D13.** «Настройки» с пульта: выбран стартовый фокус на **заголовке** первой группы (сворачивание
+  группы безопаснее случайного `dpad_center` по первому переключателю); экран при этом получил
+  такой же нудж фокуса окна, как `MainActivity`. Остальные экраны настроек (`SubSettingActivity`,
+  `AboutActivity`, редакторы) не трогал — вне задачи.
+- **D14.** `CrashReportPayload` fallback `"2.3.10"` оставлен (не отображаемая версия; тесты задают
+  значение явно).
+- **D15.** `Makefile` не собирался вживую (`make core` ~14–17 мин) — проверены `make -n core`,
+  `make -n deploy`, реальный `make guard_aar` и негативный сценарий с ложным штампом.
+
+### 8.11. Что переносится дальше
+
+Порядок не менялся (отчёт 88 §6.1, отчёт 89 §6): **T12-4** (Mux) → **T12-5** (xdrive + MASQUE/WARP)
+→ **T12-6** (custom outbound JSON) → **T12-7** (WireGuard-фичи, port-hopping/udphop, per-app switch,
+gecko) → **T12-8** (подписки, дробить; иконки `ic_refresh_24dp`/`ic_stopwatch_24dp` вернуть туда же)
+→ **T12-9** (правила/DNS сверх U1) → **T12-10** (geo-ассеты, Base64/Language) → **T12-11**
+(`hev-socks5-tunnel` 2.18.0 → 2.21.0 + `make tunnel`/`make deploy`). T12-13 закрыт этой партией
+(кроме T12-11-хвоста `hev`-указателя). На этапе 3 (отчёт 90) на устройстве `ca8fcf7` проверить:
+строку `[HomeFocus] start focus ok` в `/log` (A2b/A3b), C10/C11/C12 и «Настройки» с пульта
+(`dpad_center` по пункту дровера → фокус на первом заголовке → `dpad_down`), `adb install -r`
+fdroid 2.4.9 (5_076_901) и tv 2.4.9 (4_000_769).
+
+### 8.12. Состояние для следующего агента
+
+- Изменения партии 2 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `898eb916`): 8 `M`-файлов кода/сборки/доков + отчёт 89 и `docs/state/t12.md`. Коммит и push —
+  оркестратор.
+- Сборка/тесты зелёные на этом состоянии: UNIT **128/806/0/0/1**, линт **0/287**, оба APK собираются
+  (см. §8.9), `test_app_ui.py` **103 OK**, `make -n core`/`make -n deploy`/`make guard_aar` OK.
+- Тулчейн и версии библиотек не менялись; версия приложения — `769`/`2.4.9`.
+- Устройство `ca8fcf7` не тронуто, APK на него не ставились.

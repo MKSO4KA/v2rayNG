@@ -224,14 +224,64 @@ core: assets
 		go run ../run_gomobile_safe.go "$$GOMOBILE_EXE_WIN" init; \
 		go run ../run_gomobile_safe.go "$$GOMOBILE_EXE_WIN" bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o "libv2ray.aar" ./; \
 	)
+	@if [ -f "$(CORE_SRC_DIR)/libv2ray.aar" ]; then \
+		mkdir -p "$(APP_LIBS_DIR)"; \
+		git -C "$(CORE_SRC_DIR)" rev-parse HEAD > "$(AAR_STAMP)"; \
+		echo "  -> [OK] AAR built from submodule commit $$(cat "$(AAR_STAMP)")"; \
+	else \
+		echo "  -> [WARN] No libv2ray.aar produced: the AAR <-> submodule guard cannot be satisfied."; \
+	fi
 
 
-deploy:
+# --- AAR <-> SUBMODULE GUARD ---
+# Upstream 16268645 (#6608): an aar that was not built from the submodule commit the tree
+# points at ships a foreign core without anyone noticing (1.10.30-1.10.32 shipped the
+# v25.12.2 aar while the source tree said v25.12.8). `make core` here stamps the submodule
+# commit next to the aar it built (`libv2ray.aar.commit`), and `make deploy` refuses to
+# deploy an aar whose stamp names another commit. A missing stamp is only a warning (an aar
+# dropped in by hand, e.g. from a release) unless AAR_GUARD_STRICT=1.
+SUBMODULE_CORE_POINTER = $(shell git -C "$(PROJECT_ROOT)" ls-tree HEAD AndroidLibXrayLite 2>/dev/null | awk '{print $$3}')
+SUBMODULE_CORE_HEAD    = $(shell git -C "$(CORE_SRC_DIR)" rev-parse HEAD 2>/dev/null)
+AAR_STAMP              = $(APP_LIBS_DIR)/libv2ray.aar.commit
+
+.PHONY: guard_aar
+guard_aar:
+	@echo "=== [GUARD] AAR <-> AndroidLibXrayLite submodule ==="
+	@if [ -z "$(SUBMODULE_CORE_HEAD)" ]; then \
+		echo "  [!!] $(CORE_SRC_DIR) is not a git checkout (no HEAD)"; \
+	else \
+		echo "  submodule HEAD:   $(SUBMODULE_CORE_HEAD)"; \
+		echo "  recorded pointer: $(SUBMODULE_CORE_POINTER)"; \
+		if [ -n "$(SUBMODULE_CORE_POINTER)" ] && [ "$(SUBMODULE_CORE_HEAD)" != "$(SUBMODULE_CORE_POINTER)" ]; then \
+			echo "  [FATAL] AndroidLibXrayLite is at $(SUBMODULE_CORE_HEAD), the repository records $(SUBMODULE_CORE_POINTER)."; \
+			echo "          Check out the recorded commit (or stage the pointer with git add AndroidLibXrayLite)."; \
+			exit 1; \
+		fi; \
+	fi
+	@if [ ! -f "$(APP_LIBS_DIR)/libv2ray.aar" ]; then \
+		echo "  [WARN] No AAR at $(APP_LIBS_DIR)/libv2ray.aar yet (run 'make core' first)."; \
+	elif [ ! -f "$(AAR_STAMP)" ]; then \
+		echo "  [WARN] $(APP_LIBS_DIR)/libv2ray.aar has no .commit stamp: it was not built by 'make core' here,"; \
+		echo "         so it cannot be matched against the submodule $(SUBMODULE_CORE_HEAD). Rebuild it with 'make core'."; \
+		if [ "$(AAR_GUARD_STRICT)" = "1" ]; then \
+			echo "  [FATAL] AAR_GUARD_STRICT=1 and the stamp is missing."; \
+			exit 1; \
+		fi; \
+	elif [ "$$(cat "$(AAR_STAMP)" | tr -d '\r\n')" != "$(SUBMODULE_CORE_HEAD)" ]; then \
+		echo "  [FATAL] libv2ray.aar was built from $$(cat "$(AAR_STAMP)" | tr -d '\r\n'), the submodule is at $(SUBMODULE_CORE_HEAD)."; \
+		echo "          The APK would ship a core the tree does not describe. Rebuild it: make core"; \
+		exit 1; \
+	else \
+		echo "  [OK] libv2ray.aar was built from $(SUBMODULE_CORE_HEAD)."; \
+	fi
+
+deploy: guard_aar
 	@echo "[4/4] Deploying artifacts to V2rayNG project..."
 	@if [ -z "$(APP_LIBS_DIR)" ]; then echo "ERROR: APP_LIBS_DIR is empty!"; exit 1; fi
 	@mkdir -p "$(APP_LIBS_DIR)"
 	@if [ -f "$(CORE_SRC_DIR)/libv2ray.aar" ]; then \
 		cp -v "$(CORE_SRC_DIR)/libv2ray.aar" "$(APP_LIBS_DIR)/"; \
+		git -C "$(CORE_SRC_DIR)" rev-parse HEAD > "$(AAR_STAMP)"; \
 	fi
 	@if [ -d "$(PROJECT_ROOT)/libs" ]; then \
 		cp -rvf "$(PROJECT_ROOT)/libs/." "$(APP_LIBS_DIR)/" 2>/dev/null || true; \
@@ -282,6 +332,7 @@ clean:
 	@if [ -n "$(APP_LIBS_DIR)" ] && [ "$(APP_LIBS_DIR)" != "/" ]; then \
 		rm -rf "$(APP_LIBS_DIR)"/*; \
 	fi
+	@rm -f "$(AAR_STAMP)" "$(CORE_SRC_DIR)/libv2ray.aar.commit"
 	@echo "Clean completed."
 
 # --- ANDROID APP BUILD TASKS ---

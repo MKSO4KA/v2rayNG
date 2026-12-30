@@ -37,6 +37,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -141,15 +142,32 @@ fun HomeScreen(
     // anew and the composition starts with the current window focus) and the return from
     // minimize (Compose clears the focus when the window loses it and never restores it).
     var startFocusTicket by remember { mutableIntStateOf(0) }
+    // Report 87, D87-1: one ok line per focus episode of this screen. The tickets below fire
+    // several times per start (ON_START, ON_RESUME, the window focus), so the flag keeps the
+    // ok line single; the episode ends when the window loses the focus (minimize), and the
+    // next return writes its own single ok line.
+    var startFocusOkLogged by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         snapshotFlow { windowInfo.isWindowFocused }
             .distinctUntilChanged()
-            .collect { focused -> if (focused) startFocusTicket++ }
+            .collect { focused ->
+                if (focused) {
+                    startFocusTicket++
+                } else {
+                    startFocusOkLogged = false
+                }
+            }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { startFocusTicket++ }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { startFocusTicket++ }
     LaunchedEffect(startFocusTicket) {
-        if (!startFocusWanted(0L)) return@LaunchedEffect
+        // Report 87, D87-1: this effect used to leave right away whenever the start focus was
+        // already there (`if (!startFocusWanted(0L)) return@LaunchedEffect`). On the device the
+        // focus is usually raised by the nudge of `MainActivity.onWindowFocusChanged(hasFocus =
+        // true)` before this effect starts, so the `[HomeFocus] start focus ok` line was never
+        // written. Only a window without focus skips the watchdog now; a focus that has already
+        // landed makes the watchdog return without a probe and writes its ok line below.
+        if (!windowInfo.isWindowFocused) return@LaunchedEffect
         val startedAt = System.currentTimeMillis()
         // Report 86, D2 scenarios 1 and 3: the `focusManager.clearFocus(force = true)` of report 82
         // is gone from here. In compose-ui 1.13 it ends in `FocusOwnerImpl.clearOwnerFocus()` ->
@@ -202,30 +220,20 @@ fun HomeScreen(
         val viewSelfFocused = view.isFocused()
         val focusOwner = focusOwnerName(view.rootView.findFocus(), view)
         val elapsedMillis = System.currentTimeMillis() - startedAt
-        LogUtil.i(
-            SmartPoolConstants.TAG,
-            if (focused.isEmpty()) {
-                startFocusLogLine(
-                    stats = counters,
-                    focused = focused,
-                    windowFocused = windowFocused,
-                    viewFocused = viewFocused,
-                    elapsedMillis = elapsedMillis,
-                    viewSelfFocused = viewSelfFocused,
-                    focusOwner = focusOwner,
-                )
-            } else {
-                startFocusOkLogLine(
-                    stats = counters,
-                    focused = focused,
-                    windowFocused = windowFocused,
-                    viewFocused = viewFocused,
-                    elapsedMillis = elapsedMillis,
-                    viewSelfFocused = viewSelfFocused,
-                    focusOwner = focusOwner,
-                )
-            }
-        )
+        // Report 87, D87-1: the line is decided by [startFocusLogOutcome] — the ok line is
+        // written once per episode, the failure line of report 82 stays as it was.
+        val outcome = startFocusLogOutcome(focused, startFocusOkLogged)
+        if (outcome == StartFocusLogOutcome.OK) startFocusOkLogged = true
+        startFocusOutcomeLogLine(
+            outcome = outcome,
+            stats = counters,
+            focused = focused,
+            windowFocused = windowFocused,
+            viewFocused = viewFocused,
+            elapsedMillis = elapsedMillis,
+            viewSelfFocused = viewSelfFocused,
+            focusOwner = focusOwner,
+        )?.let { LogUtil.i(SmartPoolConstants.TAG, it) }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {

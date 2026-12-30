@@ -274,6 +274,66 @@ fun startFocusOkLogLine(
         "$elapsedMillis ms since the request started"
 
 /**
+ * Which `[HomeFocus]` line one episode of the start focus writes to /log, if any
+ * (report 87, D87-1).
+ */
+enum class StartFocusLogOutcome { OK, FAILURE, NONE }
+
+/**
+ * Pure decision: the line of one start-focus episode.
+ *
+ * Report 87 (D87-1): the ok line was never written on the device. The effect that owns it
+ * left on its very first line whenever the start focus was already there
+ * (`if (!startFocusWanted(0L)) return@LaunchedEffect`), and on the device the focus is
+ * usually raised by the nudge of `MainActivity.onWindowFocusChanged(hasFocus = true)`
+ * before that effect gets to run. The effect now skips only a window without focus, and the
+ * line itself is decided here: an episode that has focus writes its ok line once — [okLogged]
+ * tells an ok line that was already written in this episode apart, so the repeated tickets of
+ * one start (ON_START, ON_RESUME, the window focus) do not spam /log — and an episode that
+ * never got the focus keeps the failure line of report 82.
+ */
+fun startFocusLogOutcome(focused: Collection<String>, okLogged: Boolean): StartFocusLogOutcome =
+    when {
+        focused.isEmpty() -> StartFocusLogOutcome.FAILURE
+        okLogged -> StartFocusLogOutcome.NONE
+        else -> StartFocusLogOutcome.OK
+    }
+
+/** The `[HomeFocus]` line [outcome] names, or `null` when the episode writes no line at all. */
+fun startFocusOutcomeLogLine(
+    outcome: StartFocusLogOutcome,
+    stats: StartFocusStats,
+    focused: Collection<String>,
+    windowFocused: Boolean,
+    viewFocused: Boolean,
+    elapsedMillis: Long,
+    viewSelfFocused: Boolean = false,
+    focusOwner: String = "",
+): String? = when (outcome) {
+    StartFocusLogOutcome.OK -> startFocusOkLogLine(
+        stats = stats,
+        focused = focused,
+        windowFocused = windowFocused,
+        viewFocused = viewFocused,
+        elapsedMillis = elapsedMillis,
+        viewSelfFocused = viewSelfFocused,
+        focusOwner = focusOwner,
+    )
+
+    StartFocusLogOutcome.FAILURE -> startFocusLogLine(
+        stats = stats,
+        focused = focused,
+        windowFocused = windowFocused,
+        viewFocused = viewFocused,
+        elapsedMillis = elapsedMillis,
+        viewSelfFocused = viewSelfFocused,
+        focusOwner = focusOwner,
+    )
+
+    StartFocusLogOutcome.NONE -> null
+}
+
+/**
  * Name of the Android view that holds the focus of the window, for the `[HomeFocus]` line: the
  * simple class name of [focusOwner], or `none` when no view of the window holds the focus. The
  * Compose view itself is named `composeView` (its own class name is an implementation detail).

@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -522,5 +523,95 @@ class HomeLayoutFocusTest {
         assertEquals("composeView", focusOwnerName(compose, compose))
         assertEquals("none", focusOwnerName(null, compose))
         assertEquals("Object", focusOwnerName(Any(), compose))
+    }
+
+    // --- D87-1: the [HomeFocus] ok line of a start focus that the window nudge raised ----------
+
+    @Test
+    fun `a start focus that has landed writes exactly one ok line per episode`() {
+        // Report 87, D87-1: the effect that owns the line left before writing it whenever the
+        // focus was already there (the nudge of MainActivity raised it), so the ok line never
+        // reached /log. The episode writes its ok line once and then stays silent.
+        assertEquals(
+            StartFocusLogOutcome.OK,
+            startFocusLogOutcome(listOf("toggle"), okLogged = false)
+        )
+        assertEquals(
+            StartFocusLogOutcome.NONE,
+            startFocusLogOutcome(listOf("toggle"), okLogged = true)
+        )
+    }
+
+    @Test
+    fun `an episode without focus keeps the failure line of report 82`() {
+        assertEquals(
+            StartFocusLogOutcome.FAILURE,
+            startFocusLogOutcome(emptyList(), okLogged = false)
+        )
+        assertEquals(
+            StartFocusLogOutcome.FAILURE,
+            startFocusLogOutcome(emptyList(), okLogged = true)
+        )
+    }
+
+    @Test
+    fun `the ok line of an episode raised by the window nudge names every field of report 85`() {
+        // The nudge raised the focus before the watchdog made a single probe: no probes, no
+        // fallback, the focus sits on the toggle and the compose view holds the window focus.
+        val line = startFocusOutcomeLogLine(
+            outcome = StartFocusLogOutcome.OK,
+            stats = StartFocusStats(),
+            focused = listOf("toggle"),
+            windowFocused = true,
+            viewFocused = true,
+            elapsedMillis = 0L,
+            viewSelfFocused = false,
+            focusOwner = "composeView",
+        )
+        assertTrue(line!!.startsWith("[HomeFocus] start focus ok: "), line)
+        assertTrue(line.contains("probes=0"), line)
+        assertTrue(line.contains("requestAccepted=0"), line)
+        assertTrue(line.contains("moveFallbacks=0"), line)
+        assertTrue(line.contains("viewFocusAsks=0"), line)
+        assertTrue(line.contains("focused=[toggle]"), line)
+        assertTrue(line.contains("windowFocused=true"), line)
+        assertTrue(line.contains("viewFocused=true"), line)
+        assertTrue(line.contains("viewSelfFocused=false"), line)
+        assertTrue(line.contains("focusOwner=composeView"), line)
+        assertTrue(line.contains("0 ms since the request started"), line)
+    }
+
+    @Test
+    fun `an episode whose focus never landed writes the failure line and not the ok line`() {
+        val line = startFocusOutcomeLogLine(
+            outcome = StartFocusLogOutcome.FAILURE,
+            stats = StartFocusStats(probes = 81, requestAccepted = 0),
+            focused = emptyList(),
+            windowFocused = true,
+            viewFocused = false,
+            elapsedMillis = 20_000L,
+            viewSelfFocused = false,
+            focusOwner = "none",
+        )
+        assertTrue(line!!.startsWith("[HomeFocus] start focus: "), line)
+        assertFalse(line.contains("start focus ok"), line)
+        assertTrue(line.contains("probes=81"), line)
+        assertTrue(line.contains("focused=[]"), line)
+        assertTrue(line.contains("viewFocused=false"), line)
+        assertTrue(line.contains("focusOwner=none"), line)
+    }
+
+    @Test
+    fun `an episode that already wrote its ok line gets no second line`() {
+        assertNull(
+            startFocusOutcomeLogLine(
+                outcome = StartFocusLogOutcome.NONE,
+                stats = StartFocusStats(),
+                focused = listOf("toggle"),
+                windowFocused = true,
+                viewFocused = true,
+                elapsedMillis = 0L,
+            )
+        )
     }
 }

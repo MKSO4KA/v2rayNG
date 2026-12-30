@@ -33,9 +33,13 @@ fun UiSettingsGroup(
     onExpandedChange: (Boolean) -> Unit,
     quickTileAutoUpdateIntervalText: String,
     onQuickTileAutoUpdateIntervalChange: (String) -> Unit,
-    onApplyQuickTile: (QuickTileSettingsPlan.Fields) -> Unit
+    onApplyQuickTile: (QuickTileSettingsPlan.Fields) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    CollapsiblePreferenceGroupHeader(title = stringResource(R.string.title_ui_settings), expanded = expanded, onExpandedChange = onExpandedChange)
+    // [modifier] carries the start focus of the screen (report 87, C13: «Настройки» с пульта):
+    // the first thing the D-pad lands on is the header of the first group, and down from there
+    // walks the rows.
+    CollapsiblePreferenceGroupHeader(title = stringResource(R.string.title_ui_settings), expanded = expanded, onExpandedChange = onExpandedChange, modifier = modifier)
     if (!expanded) return
     var speedEnabled by rememberMmkvBool(AppConfig.PREF_SPEED_ENABLED, false)
     var confirmRemove by rememberMmkvBool(AppConfig.PREF_CONFIRM_REMOVE, false)

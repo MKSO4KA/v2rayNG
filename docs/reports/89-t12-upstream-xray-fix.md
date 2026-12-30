@@ -1,0 +1,358 @@
+# Отчёт 89 — T12, этап 2 (партия 1): ветка, тулчейн без изменений, merge `upstream/master` (`49a17b3d`) с drop-list
+
+Дата: 2026-12-30. Ветка: `clean-core-upstream-20261230` (создана от `clean-core` @ `cdebda5e`).
+Состояние: **merge-состояние застейджено, НЕ закоммичено** (`MERGE_HEAD` = `upstream/master`
+`49a17b3da81381fd7e22a23617f71a6bb4988831`) — merge-коммит с двумя родителями делает оркестратор.
+Trace: `tmp-agents/trace-89.md`. Предыдущий отчёт: `docs/reports/88-t12-upstream-xray-recon.md`.
+
+Партия 1 = **T12-1 + T12-2 + T12-3** (фаза 1 merge). T12-4…T12-14 — следующие партии (§6, §7).
+
+## §1. Что сделано
+
+1. **T12-1 — ветка.** `git checkout -b clean-core-upstream-20261230` от `clean-core` (`cdebda5e`).
+   Проверено: `git rev-parse refs/remotes/upstream/master` =
+   `49a17b3da81381fd7e22a23617f71a6bb4988831` (совпал с отчётом 88 — fetch не потребовался).
+2. **T12-2 — тулчейн НЕ менялся (Q-2).** Файлы сборки возвращены к нашему `HEAD` целиком
+   (`git checkout HEAD --`), т.е. оставлены как есть: `agp 9.4.1`, `kotlin 2.4.20`,
+   `composeBom 2026.09.00`, Gradle `9.8.0`, `coil 3.6.3`, `compileSdk = 37`, NDK не пинится,
+   `versionName 2.3.10` / `versionCode 750`, флейворы `fdroid`/`playstore`/`tv` наши,
+   `libs.versions.toml` наш, `kotlin-android` плагин наш, `androidx.tv:tv-material` НЕ добавлен,
+   `play-services-nearby` НЕ удалялся, новая схема `versionCode` апстрима НЕ взята.
+   Также не взяты: `.gitignore` (апстрим его менял — возвращён наш), `.github/workflows/*`
+   (CI апстрима, в т.ч. новый `test.yml` — не добавлен), `hev-socks5-tunnel` (указатель сабмодуля
+   остался `d9dca26c` = 2.18.0; апстрим тянет 2.21.0 — это T12-11, не merge).
+3. **T12-3 — merge.** Команда:
+   `git merge --no-commit --no-ff -X ours -X no-renames upstream/master`
+   (вариант из поручения: content-конфликты — наши; `--no-renames` выключил детект переименований
+   апстрима, чтобы «переезды» `ui/compose|main|server|settings|subscription → ui/mobile/**`, `vm/**`
+   не потащили наши файлы в чужие каталоги).
+
+   Результат merge в индексе (до drop-list): **245 записей** — `A 155`, `M 65`, `D 8`, `R 17`;
+   **неразрешённых конфликтов после `-X ours` — 43**: `UD 25` (мы изменили, апстрим удалил
+   переименованием) и `DU 18` (апстрим изменил, мы удалили ещё в clean-core). Конфликтов
+   `add/add` с `-X ours` не осталось (4 пары тестов из отчёта 88 §6.0 авто-мержились/решены в нашу
+   пользу; см. §2.5), `content`-конфликты решены `-X ours` (наш вариант), `file location`/`rename`
+   — восстановление наших путей (§2.2).
+
+   Разрешение:
+   - **UD 25 → наши** (`git checkout --ours` + `git add`): `ui/compose/{Components,Dialog,Menu,
+     Scrollbar,SettingsItem}.kt`, `ui/main/{MainActivity,MainBottomBar,MainContract,MainDrawer,
+     MainGroupTab,MainImportMenu,MainRepository,MainScreen,MainServerPager,MainTopBar,MainViewModel}.kt`,
+     `ui/server/{BaseServerActivity,ProfileEditorResult,ServerCustomConfigActivity}.kt`,
+     `ui/settings/{SettingsActivity,SettingsViewModel}.kt`, `ui/subscription/{SubEditActivity,
+     SubSettingActivity}.kt`, `ui/AboutActivity.kt`, `ui/ScannerActivity.kt`.
+   - **DU 18 → удалены** (`git rm -r -f`): `root/{RootManager,RootProxyManager}.kt`,
+     `service/CoreRootService.kt`, `ui/TranslatorsActivity.kt`, `ui/shortcut/{ScScannerActivity,
+     ScStartActivity,ScStopActivity,ScSwitchActivity,TaskerActivity}.kt`,
+     `dto/entities/RulesetItem.kt`, `enums/BalancerStrategyType.kt`, `res/layout/widget_switch.xml`,
+     тесты `root/{RootProcessRunnerTest,RootProxyManagerTest}`, `ui/apppicker/AppPickerViewModelTest`,
+     `ui/logcat/LogcatEntryTest`, `ui/server/ProxyChainMembersTest`,
+     `ui/userasset/UserAssetViewModelTest`.
+   - **17 переименований апстрима (R) откатаны**: старый путь восстановлен из `HEAD`, новый удалён —
+     наши файлы остались на своих местах (§2.2).
+   - **Весь код `src/main` и `src/test` возвращён к нашему `HEAD`** (`git checkout HEAD --`), а из
+     авто-вмерженных апстримных правок в `src/main` оставлены только 4 чистых additive-файла +
+     3 drawable (§2.3), в тестах — 2 additive-теста (§2.3). Итоговый staged-diff против нашего
+     `HEAD`: **только 9 добавленных файлов, 0 изменённых, 0 удалённых** (§3).
+
+## §2. Drop-list (что решено по каждому классу)
+
+### 2.1. Оставлено нашим (наш вариант, т.е. без изменений относительно `HEAD`)
+
+Все 50 `content`-конфликтов и все авто-вмерженные правки наших файлов откатаны к нашему `HEAD`:
+`core/*`, `handler/*`, `dto/*` и `dto/entities/*`, `enums/*`, `extension/*`, `fmt/*`, `service/*`,
+`util/*` (в т.ч. `util/LogUtil.kt` — **наш**, апстримный с `Log.println(` не взят),
+`ui/main/*`, `ui/compose/*`, `ui/server/*`, `ui/settings/*`, `ui/subscription/*`,
+`ui/UrlSchemeActivity.kt`, `AngApplication.kt`, `AppConfig.kt`, `AndroidManifest.xml`,
+`build.gradle.kts` (root и app), `libs.versions.toml`, `gradle.properties`, wrapper и `gradlew*`,
+`assets/v2ray_config.json`, `assets/v2ray_config_with_tun.json`,
+`res/values*/strings.xml` (все локали + `values/strings.xml`), `res/values/arrays.xml`,
+`res/drawable/ic_rounded_corner_{active,inactive}.xml`, `.gitignore`, `.github/workflows/*`,
+`ui/AGENTS.md`, `ui/CLAUDE.md`, `ui/GEMINI.md`, `ui/compose/SnackBar.kt`,
+`ui/main/{MainDataSource,MainServerRowModels,MainServiceEvent,MainTestRequests}.kt`.
+
+Причина: upstream-логика этих файлов = T12-4…T12-10 (поштучно, с прогоном UNIT/линта), а в merge
+она тянет `policyGroup` (12 файлов апстрима), `Language`-enum, `SnackBar`/Toast-переделку,
+`ui/mobile`-импорты. См. отчёт 88 §6.0.
+
+### 2.2. Не переименовывать (file location / rename — 17 пар апстрима откатаны)
+
+| Старый (наш, восстановлен из HEAD) | Новый (апстрим, удалён) |
+|---|---|
+| `ui/base/{BaseComponentActivity,HelperBaseComponentActivity}.kt` | `ui/mobile/base/*` |
+| `ui/base/{BaseViewModel,ViewModelEvent}.kt` | `vm/*` |
+| `ui/compose/{FormFields,Theme}.kt` | `ui/mobile/compose/*` |
+| `ui/main/MainDialogs.kt` | `ui/mobile/main/component/MainDialogs.kt` |
+| `ui/server/{ServerHttp,ServerHysteria2,ServerShadowsocks,ServerSocks,ServerTrojan,ServerUiState,ServerVless,ServerVmess,ServerWireguard}*` | `ui/mobile/server/*` |
+| `ui/subscription/SubscriptionsViewModel.kt` | `vm/SubscriptionsViewModel.kt` |
+
+### 2.3. Добавлено additive (итого в индексе осталось 6 файлов; 3 drawable сняты по D3)
+
+| Файл | Почему можно |
+|---|---|
+| `dto/entities/ProfileEntry.kt` | чистый data-class над нашим `ProfileItem` |
+| `dto/entities/SubscriptionUsageInfo.kt` | чистый data-class (U1-11/инфо-бокс подписки) |
+| `handler/SubscriptionInfoParser.kt` | чистые функции парсинга `Subscription-Userinfo`/`Profile-Title`/`Support-Url`/`Profile-Web-Page-Url`; зависит только от `SubscriptionUsageInfo` + `Base64Util` |
+| `util/Base64Util.kt` | наш аналог вынесен в отдельный util (`kotlin.io.encoding.Base64`), используется парсером |
+| `test/.../handler/SubscriptionInfoParserTest.kt` | тест парсера (самодостаточный, JUnit5) |
+| `test/.../util/Base64UtilTest.kt` | тест `Base64Util` (самодостаточный) |
+| ~~`res/drawable/ic_refresh_24dp.xml`, `res/drawable/ic_stopwatch_24dp.xml`, `res/drawable-night/ic_stopwatch_24dp.xml`~~ | **сначала взяты, затем удалены** (§4-D3): не используются и дали +2 `UnusedResources` в линте (289 > 287). Вернутся в T12-8 вместе с UI подписки |
+
+### 2.4. Удалено / не взято (upstream-only; всего 236 файлов апстрима вне нашего `HEAD`)
+
+| Что | Кол-во | Причина |
+|---|---|---|
+| `ui/tv/**` | 58 | Q-8: T11-контур наш (`HomeScreen`/`HomeGate`/`Dpad`), апстрим-TV требует `ui/mobile`+`vm`+`tv-material` |
+| `ui/mobile/**` | 54 | рефакторинг пакетов апстрима, наша архитектура `ui/main`+`ui/compose` |
+| `vm/**` | 21 | то же (18 новых + 3 откатанных переименования) |
+| `ui/shortcut/**` | 5 | clean-core их удалял (Tasker/Sc* — вне T12) |
+| `root/**` (код) | 5 | root-контура у нас нет |
+| `service/{CoreRootService,ProcessService}.kt`, `receiver/{TaskerReceiver,WidgetProvider}.kt` | 4 | root/виджет |
+| `res/layout/widget_switch.xml`, `res/xml/app_widget_provider.xml`, `res/xml/shortcuts.xml`, `fdroid/res/xml/shortcuts.xml` | 4 | `res/layout` запрещён; виджет/шорткаты не берём |
+| `dto/entities/{RulesetItem,WebDavConfig,AssetUrlItem,AssetUrlCache}.kt`, `dto/{CheckUpdateResult,GitHubRelease,TranslatorsCredit}.kt`, `enums/{RoutingType,BalancerStrategyType}.kt`, `handler/{WebDavManager,UpdateCheckerManager,AppNotificationManager}.kt`, `util/{ZipUtil,AppManagerUtil,AppIconFetcher,PackageUidResolver}.kt`, `ui/TranslatorsActivity.kt`, `fmt/{CustomOutboundFmt,MasqueFmt}.kt` | 21 | Q-5/Q-6: отдельные фичи (WebDAV/update-checker/Zip/asset-manager) и новые протоколы (MASQUE/xdrive) — в T12-4…T12-10; `CustomOutboundFmt`/`MasqueFmt` требуют `EConfigType.CUSTOM_OUTBOUND`/`MASQUE` и `NetworkType.MASQUE`, которых у нас ещё нет → не компилируются |
+| `res/drawable*/ic_{backup,check_update,logcat,per_apps,routing,qu_*,tv_arrow_back}_24dp.xml` | 14 | иконки экранов, которых у нас нет (в т.ч. TV-стрелка) |
+| `assets/custom_routing_*` (5), `assets/{proxy_package_name,translators.json}` | 7 | наши паки роутинга — свои (T3); ассеты чужих экранов |
+| `res/values-{az,ps,pt-rBR,pt-rPT}/strings.xml` | 4 | Q-7: переводы не берём |
+| Апстримные тесты (24 шт.) | 24 | тестируют неперенесённый код (mux/xdrive/root/vm/ui-mobile/MASQUE/Language/Translators/JsonUtil-новинки/ZipUtil) → не компилируются; тесты придут вместе с кодом в T12-4…T12-10 |
+| `.github/workflows/test.yml`, `CR.md`, `README.md` | 3 | CI/док апстрима |
+
+### 2.5. Четыре add/add теста из отчёта 88 §6.0
+
+`CoreConfigProcessRuleTest`, `Hysteria2FmtTest`, `V2rayNFmtTest`, `DnsServerListTest` — после
+`-X ours` остались в **нашем** (U1-варианте): апстримные методы в них проверяют код, который в этой
+партии не переносится (upstream-версии `CoreConfigManager`, `Hysteria2Fmt`, `V2rayNFmt`, DNS-билдера).
+Объединение «наш + апстримный» переносится в T12-8/T12-9 вместе с соответствующим кодом (см. §6).
+
+## §3. Проверки фазы 1
+
+### 3.1. Git-состояние индекса (merge-состояние, не закоммичено)
+
+- `git diff --name-only --diff-filter=U` — **пусто** (0 неразрешённых конфликтов);
+  `git status --short` — только 6 строк `A ` (additive-файлы §2.3), ни `UU/AA/DD/DU/UD`;
+  `?? docs/reports/89-…` (отчёт, вне индекса, как и раньше).
+- `git rev-parse MERGE_HEAD` = `49a17b3da81381fd7e22a23617f71a6bb4988831` — merge-состояние на месте.
+- `git diff --cached --stat` (против нашего `HEAD`): **6 files changed, 359 insertions(+)**;
+  `--numstat`:
+
+  | файл | + | − |
+  |---|---|---|
+  | `dto/entities/ProfileEntry.kt` | 6 | 0 |
+  | `dto/entities/SubscriptionUsageInfo.kt` | 28 | 0 |
+  | `handler/SubscriptionInfoParser.kt` | 121 | 0 |
+  | `util/Base64Util.kt` | 62 | 0 |
+  | `test/.../handler/SubscriptionInfoParserTest.kt` | 91 | 0 |
+  | `test/.../util/Base64UtilTest.kt` | 51 | 0 |
+
+  `git diff --cached --stat | tail`: `6 files changed, 359 insertions(+)`.
+  (Промежуточное состояние индекса до drop-list — 245 записей, §1 п.3.)
+
+### 3.2. Грепы запретов clean-core (по `git diff --cached`, т.е. по 6 добавленным файлам)
+
+| Шаблон | Найдено |
+|---|---|
+| `POLICYGROUP` | 0 |
+| `policyGroup` | 0 |
+| `res/layout` | 0 |
+| `Binding` (`*Binding`) | 0 |
+| `BaseActivity` | 0 |
+| `V2RayVpnService` | 0 |
+| `V2rayConfigManager` | 0 |
+| `V2RayServiceManager` | 0 |
+| `DIAG` | 0 |
+| `\.protect\(` | 0 |
+| `println\(` | 0 |
+
+Сверх списка проверено, что апстримные `policyGroup`-файлы (12 шт. по отчёту 88 §3.4) и
+`util/LogUtil.kt` (апстримный `Log.println(`) в дерево не попали: `util/LogUtil.kt` — наш,
+`BalancerStrategyType.kt` — удалён (`DU`), `EConfigType`/`ProfileItem`/`V2rayNShareItem`/`_Ext`/
+`V2rayNFmt`/`CoreConfigManager`/`CoreConfigContextBuilder`/`MmkvManager` — наш вариант из `HEAD`.
+
+### 3.3. Каталоги, которых быть не должно
+
+| Каталог | Существует | Файлов |
+|---|---|---|
+| `V2rayNG/app/src/main/res/layout` | нет | 0 |
+| `.../java/com/v2ray/ang/ui/tv` | нет | 0 |
+| `.../java/com/v2ray/ang/ui/mobile` | нет | 0 |
+| `.../java/com/v2ray/ang/vm` | нет | 0 |
+| `.../java/com/v2ray/ang/root` | нет | 0 |
+| `.../java/com/v2ray/ang/ui/shortcut` | нет | 0 |
+
+### 3.4. Компиляция, UNIT
+
+- `:app:compileFdroidDebugKotlin :app:compileFdroidDebugUnitTestKotlin` → `BUILD SUCCESSFUL` (1m58s).
+- `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` (каталог
+  `app/build/test-results/testFdroidDebugUnitTest` удалён перед прогоном) → `BUILD SUCCESSFUL`
+  (2m50s). XML (`*.xml`): **128 наборов / 801 тест / 0 failures / 0 errors / 1 skipped**.
+  Базлайн до T12: 126 / 788 / 0 / 0 / 1. Прирост: +2 набора, +13 тестов —
+  `SubscriptionInfoParserTest` и `Base64UtilTest` (наши новые additive-файлы).
+
+### 3.5. Линт
+
+- `:app:lintFdroidDebug` → `BUILD SUCCESSFUL` (4m12s),
+  `app/build/reports/lint-results-fdroidDebug.txt`: **0 errors**.
+- Первый прогон на дереве с 3 новыми drawable дал **289 warnings** (базлайн 287): два новых —
+  `UnusedResources` на `ic_refresh_24dp` / `ic_stopwatch_24dp`. Иконки удалены из индекса
+  (§2.3, §4-D3); повторный прогон — см. §3.6 (число warnings).
+
+### 3.6. APK (fdroid + tv)
+
+- `:app:assembleFdroidDebug :app:assembleTvDebug` → `BUILD SUCCESSFUL in 1m 45s`
+  (82 actionable tasks: 17 executed, 65 up-to-date; время прогона 1м45с, файлы APK записаны
+  2026-12-30 23:49:49–23:49:59 локального времени).
+- Размеры (baseline до T12 в скобках — совпали байт-в-байт, т.к. код дерева = нашему `HEAD`):
+
+  | APK | Размер, Б |
+  |---|---|
+  | `v2rayNG_2.3.10-fdroid_arm64-v8a.apk` | 34 625 380 (34 625 380) |
+  | `v2rayNG_2.3.10-fdroid_armeabi-v7a.apk` | 35 397 620 |
+  | `v2rayNG_2.3.10-fdroid_universal.apk` | 80 053 165 |
+  | `v2rayNG_2.3.10-fdroid_x86.apk` | 36 396 716 |
+  | `v2rayNG_2.3.10-fdroid_x86_64.apk` | 35 926 494 |
+  | `v2rayNG_2.3.10_arm64-v8a.apk` (флейвор `tv`) | 33 790 169 (33 790 169) |
+  | `v2rayNG_2.3.10_armeabi-v7a.apk` | 34 562 409 |
+  | `v2rayNG_2.3.10_universal.apk` | 79 217 954 |
+  | `v2rayNG_2.3.10_x86.apk` | 35 561 505 |
+  | `v2rayNG_2.3.10_x86_64.apk` | 35 091 283 |
+
+  Версии/имена APK не менялись (`2.3.10`/`750`) — T12-14 впереди (Q-3: `2.4.9`/`769`).
+
+### 3.6a. Финальный линт (после удаления 3 неиспользуемых иконок)
+
+- `:app:lintFdroidDebug` → `BUILD SUCCESSFUL`; `lint-results-fdroidDebug.txt`:
+  **0 errors / 287 warnings** (базлайн 287 → не хуже; топ-id: `UnusedResources` 153,
+  `Untranslatable` 91, `PluralsCandidate` 7, `GradleDependency` 6, `NewerVersionAvailable` 4).
+
+### 3.7. Обвязка T10
+
+- `C:\Python314\python.exe -m unittest discover -s E:\v2rayNG\scripts\ui -p "test_app_ui.py"` →
+  `Ran 103 tests in 12.231s` / `OK` (**103 OK**, обвязка не тронута, `scripts/ui/**` не менялся).
+
+## §4. Отклонения и решения
+
+- **D1. Способ разрешения merge — `-X ours -X no-renames` вместо ручного разбора 134 конфликтов.**
+  `-X ours` отдал нам все `content`- и `add/add`-конфликты; `-X no-renames` не дал git'у
+  «переселить» наши файлы в `ui/mobile/**`/`vm/**` (иначе 17 пар переименований унесли бы наш код).
+  Осталось 43 неразрешённых (`UD 25` → наши, `DU 18` → удалены) + 17 rename-пар (старый путь из
+  `HEAD`, новый удалён). Отчёт 88 §6.0 допускал этот вариант.
+- **D2. Авто-вмерженные (без конфликта) правки апстрима тоже откатаны к нашему `HEAD`.** В индекс
+  merge'а попало 65 `M`-файлов, которые git слил без конфликта (в т.ч. `build.gradle.kts` с
+  AGP 9.5.3/Kotlin 2.5.0, `libs.versions.toml`, `gradle-wrapper.properties` (Gradle 9.9.4),
+  `gradlew*`, `.gitignore`, `.github/workflows/*`, `hev-socks5-tunnel` (2.21.0),
+  `AndroidManifest.xml`, `assets/v2ray_config*.json`, все `res/values*/strings.xml` и `arrays.xml`,
+  `AngApplication.kt`, `AppConfig.kt`, `Language.kt`, `ToastExt.kt`, `UrlSchemeActivity.kt`,
+  `SettingsManager.kt`, `HttpUtil.kt`, `JsonUtil.kt`, `QRCodeDecoder.kt`, `ProfileReplacement.kt`,
+  `144`-строчные правки fmt/handler и т.д.). Всё это возвращено к `HEAD`: иначе merge сам стал бы
+  «T12-4…T12-10 в одном флаконе», с подъёмом тулчейна (запрет Q-2), с `ui/mobile`-импортами и
+  `policyGroup`. Перенос каждой такой правки — тематические T12-x (§6).
+- **D3. 3 новые иконки удалены.** `res/drawable/ic_refresh_24dp.xml`,
+  `res/drawable/ic_stopwatch_24dp.xml`, `res/drawable-night/ic_stopwatch_24dp.xml` дали
+  `UnusedResources` (+2 warnings → 289 > 287) и никем не использовались. Удалены; вернутся в T12-8
+  вместе с UI подписки.
+- **D4. `fmt/CustomOutboundFmt.kt` и `fmt/MasqueFmt.kt` не взяты** — требуют
+  `EConfigType.CUSTOM_OUTBOUND` / `EConfigType.MASQUE` и `NetworkType.MASQUE`, которых у нас нет
+  (T12-5/T12-6 добавят их вместе с DTO/ядром). Отложены.
+- **D5. `handler/AppNotificationManager.kt`, `util/ZipUtil.kt`, `handler/WebDavManager.kt`,
+  `handler/UpdateCheckerManager.kt`** — не взяты (Q-5).
+- **D6. 4 add/add теста не объединены в этой партии.** После revert'а `src/test` к `HEAD` в них наш
+  (U1) вариант; апстримные методы проверяют непереносимый код. Объединение — вместе с кодом
+  (T12-9 для `Hysteria2FmtTest`/`V2rayNFmtTest`/`CoreConfigProcessRuleTest`, T12-8/9 для
+  `DnsServerListTest`).
+- **D7. Апстримные `ui/AGENTS.md`, `ui/CLAUDE.md`, `ui/GEMINI.md` (upstream их удалил) —
+  восстановлены** (решение 6 `docs/state/u1.md`: `1aa63296` не берём).
+- **D8. `profileEntry.kt`/`SubscriptionUsageInfo.kt`/`SubscriptionInfoParser.kt`/`Base64Util.kt`
+  пока не используются** в коде приложения — это задел T12-8 (U1-11), покрыт двумя новыми
+  тестами (13 тестов). Компилируются и не тянут `vm`/`ui/mobile`/root/TV.
+- **D9. Ветка не запушена, merge не закоммичен** (по поручению): `MERGE_HEAD` на месте, индекс
+  застейджен. `git merge --abort` не делался.
+- **D10. Сабмодули не тронуты**: `AndroidLibXrayLite` = `00e805b` (v26.12.22, обновлять нечего),
+  `hev-socks5-tunnel` = `d9dca26c` (2.18.0; апстримный 2.21.0 указатель откатан) — T12-11.
+
+## §5. Риски и остатки
+
+1. **«Догон» пока только исторический.** Merge-коммит с двумя родителями делает `upstream/master`
+   предком ветки, но содержимое 214 коммитов НЕ перенесено: diff против `HEAD` = 6 добавленных
+   файлов. Вся функциональность апстрима идёт тематическими T12-4…T12-14 (отчёт 88 §6.1). Это
+   осознанный выбор §6.0; в отчёте 90 и в `docs/state/t12.md` это надо повторить, чтобы «догнали
+   214 коммитов» не читалось как «перенесли 214 коммитов».
+2. **Следующий merge с upstream потребует той же процедуры** (drop-list): ветка теперь родня
+   upstream, но наши пути/архитектура не совпадают.
+3. **Дублирование Base64-логики**: `util/Base64Util.kt` рядом с нашим `util/EncodingUtils.kt`/
+   `JsonUtil` — на T12-10 свести (или явно оставить один).
+4. **Мёртвые пока классы** (`SubscriptionInfoParser`, `SubscriptionUsageInfo`, `ProfileEntry`,
+   `Base64Util`) — 4 файла в APK, ~217 строк; на T12-8 подключаются. Если оркестратор захочет
+   «чистый merge» — их можно вынуть из merge-коммита и перенести в T12-8 (тогда UNIT вернётся к
+   126/788).
+5. **Не проверено на устройстве** ничего: эта партия — только дерево/индекс/сборка. `ca8fcf7` не
+   трогался, APK на устройство не ставились (код идентичен базлайну, размеры APK совпали
+   байт-в-байт).
+6. **Зависший фоновый процесс Gradle** `bg_1365` (первый `compileFdroidDebugKotlin` напечатал
+   `BUILD SUCCESSFUL`, но оболочка не завершилась; `background_stop` не смог убить). На прогоны не
+   влиял (lint/assemble шли следом и завершились успешно), но при следующей партии стоит проверить
+   `background_reap`/`Get-Process java`.
+
+## §6. Дальше (следующие партии)
+
+Порядок из отчёта 88 §6.1 (после merge-коммита оркестратора):
+
+1. **T12-12 — хвосты T11** (быстро): D87-1 — `[HomeFocus] start focus ok` не пишется в `/log`
+   (`ui/main/HomeScreen.kt:152`), C10 (двухступенчатый Back при VPN выкл), C11 (переключатель Gist
+   с пульта), C12 (профиль с routing pack `packs=1`), «Настройки» с пульта (`dpad_center`).
+2. **T12-14 — версия** (Q-3): `versionName 2.3.10 → 2.4.9`, `versionCode 750 → 769`, строки
+   «version» в `values/strings.xml` (+`values-ru`).
+3. **T12-4 — Mux** (`679d634b`): `ProfileItem`/`SubscriptionItem`/`V2rayConfig`/`AppConfig`,
+   `core/CoreOutbound*Builder`, `V2rayNShareItem`, `fmt/{VmessFmt,VlessFmt}`, Compose-поля в
+   `ui/server/*`, строки, тест `CoreOutboundBuilderMuxTest` (файл апстрима — вернуть).
+4. **T12-5 — xdrive + MASQUE/WARP** (`9a60ca10`, `b17fd69d`): `EConfigType.MASQUE/CUSTOM_OUTBOUND`,
+   `NetworkType.MASQUE`, `fmt/MasqueFmt.kt` + `MasqueFmtTest` (файлы уже готовы в апстриме —
+   вернуть из `upstream/master`), `CoreOutboundBuilderXdriveTest`.
+5. **T12-6 — custom outbound JSON** (`1b45020c`) + `fmt/CustomOutboundFmt.kt` + `CustomFmtTest`/
+   `CustomOutboundFmtTest`, сверить с нашим `core/CoreConfigCustomBuilder.kt`.
+6. **T12-7 — WireGuard-фичи, port-hopping interval, udphop, per-app switch, gecko-reset**.
+7. **T12-8 — подписки (дробить на 2–3)**: подключить `SubscriptionInfoParser`/`SubscriptionUsageInfo`
+   (U1-11) в `AngSubscriptionUpdater`/`SubscriptionUpdater`, инфо-бокс в Compose-карточке группы,
+   расширенные опции обновления, кнопка обновления у подписки, чистка/сортировка после теста,
+   импорт v2rayN, кэш профилей; иконки `ic_refresh_24dp`/`ic_stopwatch_24dp` вернуть сюда же;
+   объединить `DnsServerListTest`.
+8. **T12-9 — правила/DNS сверх U1**: уникальные ID правил, импорт ruleset по URL; объединить
+   `Hysteria2FmtTest`, `V2rayNFmtTest`, `CoreConfigProcessRuleTest`; `dto/entities/RulesetItem.kt`
+   только без `policyGroup`.
+9. **T12-10 — geo-ассеты, Base64/Language**: `assets/custom_routing_*` (сверить с паками T3),
+   свести `Base64Util` с нашим `EncodingUtils`; Q-7 — переводы/Language-enum не берём.
+10. **T12-11 — `hev-socks5-tunnel` 2.18.0 → 2.21.0** + `make tunnel`/`make deploy`.
+11. **T12-13 — инфра**: guard «AAR ↔ сабмодуль» (`16268645`) в `Makefile`; исправить
+    «xray-core v26.11.9» → `v26.12.22` (`cb0b20ee851d`) в `docs/state/u1.md`.
+
+Не берём (зафиксировано): `ui/tv/**` + `androidx.tv:tv-material` (Q-8), `vm/**`, `ui/mobile/**`,
+`root/**`, `ui/shortcut/**`, `res/layout`, `policyGroup`, переводы (Q-7), WebDAV/update-checker/
+`AppNotificationManager`/`ZipUtil`/QR (Q-5), `xray-core main` (Q-4), тулчейн (Q-2).
+
+## §7. Состояние для следующего агента
+
+**Что уже в ветке/индексе:**
+
+- Ветка `clean-core-upstream-20261230` (от `clean-core` @ `cdebda5e`), **merge-состояние не
+  закоммичено**: `MERGE_HEAD` = `49a17b3da81381fd7e22a23617f71a6bb4988831`; индекс застейджен;
+  staged-diff против `clean-core` = 6 добавленных файлов (§3.1); неразрешённых конфликтов нет.
+- Файлы в рабочем дереве: 6 новых (`ProfileEntry.kt`, `SubscriptionUsageInfo.kt`,
+  `SubscriptionInfoParser.kt`, `Base64Util.kt` + 2 теста) и отчёт 89 (`??`).
+- Сборка/тесты на этом состоянии зелёные: compile OK, UNIT 128/801/0/0/1, lint 0 / 287,
+  assemble fdroid+tv OK, `test_app_ui.py` 103 OK.
+
+**Что делать первым:**
+
+1. Оркестратор: проверить `git status --short` (6 `A `), `git rev-parse MERGE_HEAD`, затем
+   `git commit -F <msg>` (merge-коммит с двумя родителями; НЕ `git commit --amend`) и
+   `git push -u origin clean-core-upstream-20261230`.
+2. Следующая партия этапа 2: **T12-12** (хвосты T11) → **T12-14** (версия) → **T12-4** (Mux) →
+   **T12-5** (xdrive+MASQUE) → **T12-6** → **T12-7** → **T12-8** (подписки, дробить) → **T12-9** →
+   **T12-10** → **T12-11** (hev 2.21.0) → **T12-13**.
+3. На каждую задачу: `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache`,
+   `:app:lintFdroidDebug` (0 errors, ≤287 warnings — порог можно пересчитать, если новая фича
+   добавляет легитимные ресурсы), `:app:assembleFdroidDebug :app:assembleTvDebug`, грепы 7 запретов
+   по изменённым файлам = 0, `scripts/ui/test_app_ui.py` 103 OK при правках UI.
+4. Проверить и почистить зависший процесс Gradle от этой партии (`background_reap` или
+   `Get-Process java`) — перед первым прогоном Gradle.
+
+**Тулчейн не менялся** (Q-2): agp 9.4.1 / kotlin 2.4.20 / composeBom 2026.09.00 / Gradle 9.8.0 /
+coil 3.6.3 / compileSdk 37 / NDK 28.2.13676358, версия `750`/`2.3.10`, флейворы наши.

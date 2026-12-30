@@ -51,6 +51,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -98,6 +100,8 @@ fun HomeScreen(
     val toggleFocusRequester = remember { FocusRequester() }
     val options = remember(profiles) { smartPoolOptions(profiles) }
     val windowInfo = LocalWindowInfo.current
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
     // Which elements of this screen hold the focus right now, by id. A map instead of the
     // counter of report 79 cannot drift when a focused element leaves the composition. The
     // start focus is only asked for while nobody has it, so a user navigating with the D-pad
@@ -147,17 +151,45 @@ fun HomeScreen(
     LaunchedEffect(startFocusTicket) {
         if (!startFocusWanted(0L)) return@LaunchedEffect
         val startedAt = System.currentTimeMillis()
+        // Report 82, D2 scenario 3: `AndroidComposeView.onFocusChanged(false)` releases the
+        // focus of the whole screen (`FocusOwner.releaseFocus()`), and a focus request that is
+        // refused leaves the owner where the next one is refused as well. A forced clear starts
+        // the watchdog from "nothing focused" and drops a focus target that has left the
+        // composition; with nothing focused it changes nothing (`FocusOwnerImpl.clearFocus`).
+        runCatching { focusManager.clearFocus(force = true) }
+        var stats = StartFocusStats()
         val probes = watchStartFocus(shouldProbe = ::startFocusWanted) {
-            runCatching { toggleFocusRequester.requestFocus(FocusDirection.Enter) }
-                .getOrDefault(false)
+            // The owner accepts a focus request of a node only while its Android view holds the
+            // focus: `FocusTransactions.performRequestFocus` asks `AndroidComposeView` for the
+            // owner focus first and answers false when that request is refused. After the
+            // window comes back the view focus is not always restored, so it is asked for here.
+            if (!view.hasFocus()) runCatching { view.requestFocus() }
+            val outcome = probeStartFocus(
+                requestFocus = {
+                    runCatching { toggleFocusRequester.requestFocus(FocusDirection.Enter) }
+                        .getOrDefault(false)
+                },
+                moveEnter = {
+                    runCatching { focusManager.moveFocus(FocusDirection.Enter) }.getOrDefault(false)
+                },
+                moveNext = {
+                    runCatching { focusManager.moveFocus(FocusDirection.Next) }.getOrDefault(false)
+                },
+            )
+            stats = stats.plus(outcome)
+            outcome != StartFocusOutcome.NONE
         }
         // One line for the /log ring (tag SmartPool, INFO): the timing of the start focus on
         // the device is otherwise invisible to the acceptance run (report 80, D2).
         LogUtil.i(
             SmartPoolConstants.TAG,
-            "[HomeFocus] start focus: probes=$probes, focused=${focusedItems.isNotEmpty()}, " +
-                "windowFocused=${windowInfo.isWindowFocused}, " +
-                "${System.currentTimeMillis() - startedAt} ms since the request started"
+            startFocusLogLine(
+                stats = stats.copy(probes = probes),
+                focused = focusedItems.keys.toList(),
+                windowFocused = windowInfo.isWindowFocused,
+                viewFocused = view.hasFocus(),
+                elapsedMillis = System.currentTimeMillis() - startedAt,
+            )
         )
     }
 

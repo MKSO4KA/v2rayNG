@@ -152,6 +152,68 @@ fun shouldProbeStartFocus(
 ): Boolean = isWindowFocused && !hasAnyFocus && elapsedMillis <= watchdogMillis
 
 /**
+ * Which strategy of one start-focus probe took the focus (report 82, D2 scenario 3). The
+ * FocusRequester of the VPN toggle is tried first; the focus manager is the fallback, because
+ * `FocusRequester.requestFocus()` of compose-ui 1.13 answers false without throwing while the
+ * request is refused, and simply asking for the focus again then never succeeds.
+ */
+enum class StartFocusOutcome { REQUESTER, MOVE_ENTER, MOVE_NEXT, NONE }
+
+/**
+ * One probe of the start focus: the FocusRequester of the toggle first, then the focus manager
+ * of the screen in the Enter and Next directions. The strategies are short-circuited, so a
+ * request that is accepted costs one call; the fallbacks are only asked when the request was
+ * refused. A probe reports [StartFocusOutcome.NONE] when all three were refused, which tells
+ * the `[HomeFocus]` line of /log apart from a probe that was accepted but did not land.
+ */
+fun probeStartFocus(
+    requestFocus: () -> Boolean,
+    moveEnter: () -> Boolean,
+    moveNext: () -> Boolean,
+): StartFocusOutcome = when {
+    requestFocus() -> StartFocusOutcome.REQUESTER
+    moveEnter() -> StartFocusOutcome.MOVE_ENTER
+    moveNext() -> StartFocusOutcome.MOVE_NEXT
+    else -> StartFocusOutcome.NONE
+}
+
+/** Counters of the start-focus watchdog, printed in the single `[HomeFocus]` line of /log. */
+data class StartFocusStats(
+    val probes: Int = 0,
+    val requestAccepted: Int = 0,
+    val moveFallbacks: Int = 0,
+)
+
+/** Adds the outcome of one probe to the counters. */
+fun StartFocusStats.plus(outcome: StartFocusOutcome): StartFocusStats = copy(
+    probes = probes + 1,
+    requestAccepted = requestAccepted + if (outcome == StartFocusOutcome.REQUESTER) 1 else 0,
+    moveFallbacks = moveFallbacks +
+        if (outcome == StartFocusOutcome.MOVE_ENTER || outcome == StartFocusOutcome.MOVE_NEXT) 1
+        else 0,
+)
+
+/**
+ * The single `[HomeFocus]` line of the /log ring (report 82, D2 scenario 3): the watchdog of
+ * report 81 printed `probes=81, focused=false, windowFocused=true` and proved that no request
+ * was accepted, but not **why** — the counters of [StartFocusStats] now separate "the
+ * FocusRequester answered false" from "the request was accepted and the focus did not land",
+ * and the Android view focus names the refused owner focus of `AndroidComposeView`.
+ */
+fun startFocusLogLine(
+    stats: StartFocusStats,
+    focused: Collection<String>,
+    windowFocused: Boolean,
+    viewFocused: Boolean,
+    elapsedMillis: Long,
+): String =
+    "[HomeFocus] start focus: probes=${stats.probes}, " +
+        "requestAccepted=${stats.requestAccepted}, moveFallbacks=${stats.moveFallbacks}, " +
+        "focused=${focused.toList()}, windowFocused=$windowFocused, " +
+        "viewFocused=$viewFocused, " +
+        "$elapsedMillis ms since the request started"
+
+/**
  * Asks for the start focus up to [maxAttempts] times, sleeping [delayMillis] between the
  * attempts, and returns true as soon as [focus] reports success.
  *
@@ -207,11 +269,33 @@ suspend fun watchStartFocus(
     return probes
 }
 
+/** Attempts of the start focus of the FAB of the main screen, report 82, Н4. */
+const val FabStartFocusAttempts = 20
+
+/** Pause between two FAB start-focus attempts, ms. */
+const val FabStartFocusRetryMillis = 100L
+
 /** Attempts of the drawer focus request when the drawer opens. */
 const val DrawerStartFocusAttempts = 20
 
 /** Pause between two drawer focus attempts, ms. */
 const val DrawerStartFocusRetryMillis = 100L
+
+/**
+ * Focus boundary of one entry of the open drawer: which D-pad directions the focus search must
+ * not leave the list in. Report 82, Н2: the fifth `dpad_down` of the open drawer left no item
+ * focused at all, and `dpad_up`/`dpad_center` did not bring the focus back.
+ */
+data class DrawerFocusBoundary(val cancelUp: Boolean, val cancelDown: Boolean)
+
+/**
+ * Pure boundary of the entry [index] of [itemCount] focusable drawer entries: the list stops
+ * upwards on its first entry and downwards on its last one.
+ */
+fun drawerItemBoundary(index: Int, itemCount: Int): DrawerFocusBoundary = DrawerFocusBoundary(
+    cancelUp = index == 0,
+    cancelDown = index == itemCount - 1,
+)
 
 /**
  * Pure decision: the drawer asks for the focus of its first item only while it is open and

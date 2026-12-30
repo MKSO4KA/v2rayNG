@@ -107,4 +107,38 @@ class DrawerFocusTest {
         assertFalse(shouldReturnFocusAfterDrawerClose(wasOpen = true, isOpen = true))
         assertTrue(shouldReturnFocusAfterDrawerClose(wasOpen = true, isOpen = false))
     }
+
+    // --- report 82, Н2: the focus does not walk out of the open drawer -----------------------
+
+    @Test
+    fun `the focus search of the drawer is cancelled on both ends of the list`() {
+        val count = 5
+        // Upwards the list stops on its first entry, downwards on its last one.
+        assertEquals(DrawerFocusBoundary(cancelUp = true, cancelDown = false), drawerItemBoundary(0, count))
+        assertEquals(DrawerFocusBoundary(cancelUp = false, cancelDown = false), drawerItemBoundary(1, count))
+        assertEquals(DrawerFocusBoundary(cancelUp = false, cancelDown = false), drawerItemBoundary(3, count))
+        assertEquals(DrawerFocusBoundary(cancelUp = false, cancelDown = true), drawerItemBoundary(4, count))
+    }
+
+    @Test
+    fun `a single entry drawer cancels the focus search in both directions`() {
+        assertEquals(
+            DrawerFocusBoundary(cancelUp = true, cancelDown = true),
+            drawerItemBoundary(index = 0, itemCount = 1),
+        )
+    }
+
+    @Test
+    fun `the drawer entries of the main screen keep their own boundary`() {
+        // Four destinations of the navigation list plus the nearby entry (report 82, D4):
+        // the boundary of the middle entries cancels nothing, so the D-pad walks freely.
+        val count = 5
+        (1 until count - 1).forEach { index ->
+            assertEquals(
+                DrawerFocusBoundary(cancelUp = false, cancelDown = false),
+                drawerItemBoundary(index, count),
+                "index=$index",
+            )
+        }
+    }
 }

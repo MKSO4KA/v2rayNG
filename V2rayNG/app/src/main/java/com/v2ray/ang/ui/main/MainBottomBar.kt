@@ -24,10 +24,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -60,6 +64,7 @@ fun MainBottomBar(
 ) {
     val scope = rememberCoroutineScope()
     val rotationAnim = remember { Animatable(0f) }
+    var toggleFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(isRunning) {
         if (!isRunning) {
@@ -68,8 +73,20 @@ fun MainBottomBar(
     }
 
     // The triangle is the first stop of the remote (owner requirement: VPN on/off from the remote).
+    // The result of the request is checked and the request is repeated: `requestFocus()` of
+    // compose-ui 1.13 answers false instead of throwing while its node is not attached yet, so
+    // the single unchecked request of report 81 left a fresh install with no start focus at all
+    // (report 82, Н4). The loop ends as soon as the triangle holds the focus, the user walks on
+    // with the D-pad, or the window of the retries is over.
     LaunchedEffect(Unit) {
-        if (requestInitialFocus) runCatching { focusRequester.requestFocus() }
+        if (!requestInitialFocus) return@LaunchedEffect
+        retryFocus(
+            maxAttempts = FabStartFocusAttempts,
+            delayMillis = FabStartFocusRetryMillis,
+            shouldRetry = { !toggleFocused },
+        ) {
+            runCatching { focusRequester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
+        }
     }
 
     val toggleService: () -> Unit = {
@@ -120,7 +137,10 @@ fun MainBottomBar(
                 .offset(y = (-28).dp)
                 .navigationBarsPadding()
                 .focusRequester(focusRequester)
-                .onFocusChanged { onToggleFocusChange(it.isFocused) }
+                .onFocusChanged {
+                    toggleFocused = it.isFocused
+                    onToggleFocusChange(it.isFocused)
+                }
                 .dpadToggleKey(onToggle = toggleService)
                 .dpadFocusRing(shape = CircleShape, color = colorFabActive),
             containerColor = if (isRunning) colorFabActive

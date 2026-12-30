@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
@@ -74,6 +75,13 @@ fun MainDrawerContent(
 ) {
     val drawerScrollState = rememberScrollState()
     val firstItemFocusRequester = remember { FocusRequester() }
+    // While the drawer is closed its items must not be focusable: they stay in the composition
+    // (`ModalDrawerSheet` is always composed) and a D-pad walk over the screen behind the closed
+    // drawer would otherwise stop on an item nobody sees (report 81, §6).
+    val drawerOpen = drawerState.targetValue == DrawerValue.Open
+    // The nearby entry is the last focusable entry of the drawer: the focus search must not
+    // leave the list on either end (report 82, Н2).
+    val drawerEntryCount = drawerItems.size + 1
     // Which items of the drawer hold the focus right now, by id. The focus request of the
     // first item stops as soon as the user walks through the items with the D-pad.
     val focusedItems = remember { mutableStateMapOf<String, Boolean>() }
@@ -108,7 +116,9 @@ fun MainDrawerContent(
                 LogUtil.i(
                     SmartPoolConstants.TAG,
                     "[DrawerFocus] drawer opened: focus accepted=$accepted, " +
-                        "focused=${focusedItems.keys}, " +
+                        // The names of the items, not the key set of the snapshot map: its
+                        // toString() printed `SnapshotMapKeySet@d206c43` (report 82, Н3).
+                        "focused=${focusedItems.keys.toList()}, " +
                         "${System.currentTimeMillis() - startedAt} ms"
                 )
             }
@@ -156,6 +166,7 @@ fun MainDrawerContent(
             }
             drawerItems.forEachIndexed { index, item ->
                 if (index == primaryDrawerItems.size) AppDivider()
+                val boundary = drawerItemBoundary(index, drawerEntryCount)
                 NavigationDrawerItem(
                     label = { Text(stringResource(item.labelRes)) },
                     selected = false,
@@ -163,6 +174,11 @@ fun MainDrawerContent(
                     icon = { Icon(painterResource(item.iconRes), contentDescription = null) },
                     modifier = Modifier
                         .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .focusProperties {
+                            canFocus = drawerOpen
+                            if (boundary.cancelUp) up = FocusRequester.Cancel
+                            if (boundary.cancelDown) down = FocusRequester.Cancel
+                        }
                         .then(
                             if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
                             else Modifier
@@ -172,6 +188,7 @@ fun MainDrawerContent(
                 )
             }
             // Nearby has no popup window here: reachable from the remote without the "+" menu.
+            val nearbyBoundary = drawerItemBoundary(drawerItems.size, drawerEntryCount)
             NavigationDrawerItem(
                 label = { Text(stringResource(R.string.title_nearby_share)) },
                 selected = false,
@@ -179,6 +196,11 @@ fun MainDrawerContent(
                 icon = { Icon(painterResource(R.drawable.ic_share_24dp), contentDescription = null) },
                 modifier = Modifier
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .focusProperties {
+                        canFocus = drawerOpen
+                        if (nearbyBoundary.cancelUp) up = FocusRequester.Cancel
+                        if (nearbyBoundary.cancelDown) down = FocusRequester.Cancel
+                    }
                     .onFocusChanged { onItemFocusChanged("nearby", it.isFocused) }
                     .dpadFocusRing()
             )

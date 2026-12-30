@@ -324,4 +324,130 @@ class HomeLayoutFocusTest {
         assertEquals(6, made)
         assertEquals(6, probes)
     }
+
+    // --- report 82, D2 scenario 3: the probe and its counters in the [HomeFocus] line ---------
+
+    @Test
+    fun `a probe stops on the accepted requester and asks no fallback`() {
+        var moveEnter = 0
+        var moveNext = 0
+        val outcome = probeStartFocus(
+            requestFocus = { true },
+            moveEnter = { moveEnter++; true },
+            moveNext = { moveNext++; true },
+        )
+        assertEquals(StartFocusOutcome.REQUESTER, outcome)
+        assertEquals(0, moveEnter)
+        assertEquals(0, moveNext)
+    }
+
+    @Test
+    fun `a refused requester falls back to the focus manager and reports where it landed`() {
+        assertEquals(
+            StartFocusOutcome.MOVE_ENTER,
+            probeStartFocus(requestFocus = { false }, moveEnter = { true }, moveNext = { true }),
+        )
+        assertEquals(
+            StartFocusOutcome.MOVE_NEXT,
+            probeStartFocus(requestFocus = { false }, moveEnter = { false }, moveNext = { true }),
+        )
+        assertEquals(
+            StartFocusOutcome.NONE,
+            probeStartFocus(requestFocus = { false }, moveEnter = { false }, moveNext = { false }),
+        )
+    }
+
+    @Test
+    fun `the counters of the watchdog tell a refused request from a probe that landed`() {
+        val refused = StartFocusStats().plus(StartFocusOutcome.NONE).plus(StartFocusOutcome.NONE)
+        assertEquals(2, refused.probes)
+        assertEquals(0, refused.requestAccepted)
+        assertEquals(0, refused.moveFallbacks)
+
+        val fallback = StartFocusStats().plus(StartFocusOutcome.MOVE_NEXT)
+        assertEquals(1, fallback.probes)
+        assertEquals(0, fallback.requestAccepted)
+        assertEquals(1, fallback.moveFallbacks)
+
+        val accepted = StartFocusStats().plus(StartFocusOutcome.REQUESTER)
+        assertEquals(1, accepted.requestAccepted)
+        assertEquals(0, accepted.moveFallbacks)
+    }
+
+    @Test
+    fun `the HomeFocus line names the counters, the focused items and both focus states`() {
+        val line = startFocusLogLine(
+            stats = StartFocusStats(probes = 81, requestAccepted = 0, moveFallbacks = 81),
+            focused = listOf("toggle"),
+            windowFocused = true,
+            viewFocused = false,
+            elapsedMillis = 20225L,
+        )
+        assertTrue(line.startsWith("[HomeFocus] start focus: "), line)
+        assertTrue(line.contains("probes=81"), line)
+        assertTrue(line.contains("requestAccepted=0"), line)
+        assertTrue(line.contains("moveFallbacks=81"), line)
+        assertTrue(line.contains("focused=[toggle]"), line)
+        assertTrue(line.contains("windowFocused=true"), line)
+        assertTrue(line.contains("viewFocused=false"), line)
+        assertTrue(line.contains("20225 ms since the request started"), line)
+    }
+
+    @Test
+    fun `the HomeFocus line of an empty focus map is readable and not a map key set`() {
+        val line = startFocusLogLine(
+            stats = StartFocusStats(),
+            focused = emptyList(),
+            windowFocused = true,
+            viewFocused = true,
+            elapsedMillis = 3L,
+        )
+        assertTrue(line.contains("focused=[]"), line)
+        assertFalse(line.contains("SnapshotMapKeySet"), line)
+        assertTrue(line.contains("probes=0"), line)
+    }
+
+    @Test
+    fun `the FAB retry window of the main screen is short but not empty`() {
+        assertTrue(FabStartFocusAttempts >= 5)
+        assertTrue(FabStartFocusRetryMillis in 50L..500L)
+        val window = (FabStartFocusAttempts - 1) * FabStartFocusRetryMillis
+        assertTrue(window >= 500L, "window=$window")
+    }
+
+    @Test
+    fun `the FAB start focus keeps asking while the requester answers false and stops on success`() {
+        var attempts = 0
+        val accepted = runBlocking {
+            retryFocus(
+                maxAttempts = FabStartFocusAttempts,
+                delayMillis = 1L,
+                shouldRetry = { true },
+            ) {
+                attempts++
+                runCatching { attempts >= 3 }.getOrDefault(false)
+            }
+        }
+        assertTrue(accepted)
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun `the FAB start focus stops as soon as the triangle holds the focus`() {
+        var attempts = 0
+        var toggleFocused = false
+        val accepted = runBlocking {
+            retryFocus(
+                maxAttempts = FabStartFocusAttempts,
+                delayMillis = 1L,
+                shouldRetry = { !toggleFocused },
+            ) {
+                attempts++
+                if (attempts == 2) toggleFocused = true
+                false
+            }
+        }
+        assertFalse(accepted)
+        assertEquals(2, attempts)
+    }
 }

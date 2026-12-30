@@ -1,9 +1,12 @@
 package com.v2ray.ang.ui.main
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.MmkvManager
+import kotlinx.coroutines.delay
 
 /**
  * Start screen of the remote/TV use case (T11-8, owner decision Q-2, option "b"):
@@ -68,6 +71,68 @@ fun smartPoolOptions(profiles: List<StoredProfile>): List<SmartPoolOption> {
 
 /** True when the selector has nothing to offer and must show its placeholder. */
 fun isSmartPoolPlaceholderVisible(options: List<SmartPoolOption>): Boolean = options.isEmpty()
+
+/** Full diameter of the VPN toggle of the start screen (a phone-sized window). */
+val HomeToggleMaxSize: Dp = 220.dp
+
+/** Smallest diameter of the VPN toggle: a very short window shrinks the toggle, not the buttons. */
+val HomeToggleMinSize: Dp = 140.dp
+
+/** Share of the window height the toggle may take; the status, the pools and the buttons need the rest. */
+const val HomeToggleHeightFraction = 0.22f
+
+/** Share of the toggle diameter taken by the cloud / shield icon (150 of 220 dp). */
+const val HomeToggleIconFraction = 150f / 220f
+
+/**
+ * Bottom reserve of the start screen. The platform reports the navigation bar through
+ * `WindowInsets.navigationBars`, but the edge-to-edge window of the TV build reported a
+ * zero inset while the system bar still occupied the bottom 52 dp (report 76, D1): the last
+ * button ended at 2374 px of 2400 and a tap on it landed at [0,0]. The reserve therefore is
+ * never smaller than this value, whatever the platform reports.
+ */
+val HomeBottomSafeInset: Dp = 64.dp
+
+/**
+ * Pure layout decision of the start screen: how big the VPN toggle is and how much of the
+ * bottom edge is kept free for the system bar. Both buttons "Open app" and "Minimize app"
+ * must stay inside the window whatever the reported insets are (T11, defect D1, report 76).
+ */
+data class HomeLayout(val toggleSize: Dp, val bottomInset: Dp)
+
+fun homeLayout(availableHeight: Dp, reportedBottomInset: Dp): HomeLayout = HomeLayout(
+    toggleSize = (availableHeight * HomeToggleHeightFraction)
+        .coerceIn(HomeToggleMinSize, HomeToggleMaxSize),
+    bottomInset = maxOf(reportedBottomInset, HomeBottomSafeInset),
+)
+
+/** How many times the start focus is asked for before giving up. */
+const val HomeStartFocusAttempts = 6
+
+/** Pause between two start-focus attempts, ms. */
+const val HomeStartFocusRetryMillis = 50L
+
+/**
+ * Asks for the start focus up to [maxAttempts] times, sleeping [delayMillis] between the
+ * attempts, and returns true as soon as [focus] reports success.
+ *
+ * `FocusRequester.requestFocus()` throws "FocusRequester is not initialized" on the first
+ * frame of a freshly created window; with a single swallowed attempt the start focus was
+ * lost right after a fresh install, and a remote had nothing to press (T11, defect D2,
+ * report 76).
+ */
+suspend fun retryFocus(
+    maxAttempts: Int = HomeStartFocusAttempts,
+    delayMillis: Long = HomeStartFocusRetryMillis,
+    focus: () -> Boolean,
+): Boolean {
+    if (maxAttempts <= 0) return false
+    repeat(maxAttempts) { attempt ->
+        if (focus()) return true
+        if (attempt < maxAttempts - 1) delay(delayMillis)
+    }
+    return false
+}
 
 object HomeGate {
     /** Whether the start screen is enabled (MMKV, off by default). */

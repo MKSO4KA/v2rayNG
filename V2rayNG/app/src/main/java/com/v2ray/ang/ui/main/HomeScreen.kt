@@ -11,13 +11,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +36,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -46,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.compose.DpadBackController
@@ -90,76 +100,102 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        runCatching { toggleFocusRequester.requestFocus() }
+        // The first frame of a fresh window can race the node attachment: one swallowed
+        // attempt lost the start focus after a fresh install (T11, defect D2, report 76).
+        retryFocus { runCatching { toggleFocusRequester.requestFocus() }.isSuccess }
+    }
+
+    // Coming back to the window (app restored from the background, screen woken) restores
+    // the start focus too: the toggle is where a remote expects to start.
+    val focusScope = rememberCoroutineScope()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        focusScope.launch {
+            retryFocus { runCatching { toggleFocusRequester.requestFocus() }.isSuccess }
+        }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                // The window is edge-to-edge on a phone: without this the bottom buttons are
-                // drawn under the system navigation bar (observation O1 of report 73).
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            HomeVpnButton(
-                isRunning = isRunning,
-                isDarkTheme = isDarkTheme,
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // Defect D1 of report 76: the edge-to-edge window of the TV build reported a zero
+            // navigation-bar inset while the system bar still took the bottom 52 dp, so the two
+            // bottom buttons were drawn under it and a tap on them landed at [0,0].
+            // homeLayout() keeps a bottom reserve whatever the platform reports and shrinks the
+            // toggle on a short window instead of pushing the buttons out of the window.
+            val layout = homeLayout(
+                availableHeight = maxHeight,
+                reportedBottomInset = WindowInsets.navigationBars
+                    .asPaddingValues()
+                    .calculateBottomPadding(),
+            )
+            Column(
                 modifier = Modifier
-                    .focusRequester(toggleFocusRequester)
-                    .onFocusChanged { dpadBack.isFocusOnToggle = it.isFocused },
-                onClick = onToggleService,
-            )
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (options.isEmpty()) {
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(bottom = layout.bottomInset),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HomeVpnButton(
+                    isRunning = isRunning,
+                    isDarkTheme = isDarkTheme,
+                    diameter = layout.toggleSize,
+                    modifier = Modifier
+                        .focusRequester(toggleFocusRequester)
+                        .onFocusChanged { dpadBack.isFocusOnToggle = it.isFocused },
+                    onClick = onToggleService,
+                )
                 Text(
-                    text = stringResource(R.string.home_no_smart_pool),
+                    text = statusText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    items(items = options, key = { it.guid }) { option ->
-                        val selected = option.guid == selectedGuid
-                        HomePoolRow(
-                            remarks = option.remarks,
-                            selected = selected,
-                            onClick = { onSelectServer(option.guid) }
-                        )
+                if (options.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.home_no_smart_pool),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    // Keeps the two buttons at the bottom of the window, like the list does.
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(items = options, key = { it.guid }) { option ->
+                            val selected = option.guid == selectedGuid
+                            HomePoolRow(
+                                remarks = option.remarks,
+                                selected = selected,
+                                onClick = { onSelectServer(option.guid) }
+                            )
+                        }
                     }
                 }
-            }
-            OutlinedButton(
-                onClick = onOpenApp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .dpadFocusRing()
-            ) {
-                Text(stringResource(R.string.home_open_app))
-            }
-            OutlinedButton(
-                onClick = onMinimize,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .dpadFocusRing()
-            ) {
-                Text(stringResource(R.string.home_minimize))
+                OutlinedButton(
+                    onClick = onOpenApp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .dpadFocusRing()
+                ) {
+                    Text(stringResource(R.string.home_open_app))
+                }
+                OutlinedButton(
+                    onClick = onMinimize,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .dpadFocusRing()
+                ) {
+                    Text(stringResource(R.string.home_minimize))
+                }
             }
         }
     }
@@ -169,6 +205,7 @@ fun HomeScreen(
 private fun HomeVpnButton(
     isRunning: Boolean,
     isDarkTheme: Boolean,
+    diameter: Dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -208,7 +245,7 @@ private fun HomeVpnButton(
 
     Box(
         modifier = modifier
-            .size(220.dp)
+            .size(diameter)
             .semantics { contentDescription = description }
             .dpadToggleKey(onToggle = onClick)
             .dpadFocusable(
@@ -220,7 +257,7 @@ private fun HomeVpnButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(220.dp)) {
+        Canvas(modifier = Modifier.size(diameter)) {
             val radius = size.minDimension / 2f
             drawCircle(
                 color = accent.copy(alpha = 0.18f),
@@ -256,7 +293,8 @@ private fun HomeVpnButton(
                 contentDescription = null,
                 tint = iconColor,
                 modifier = Modifier
-                    .size(150.dp)
+                    // The pulse is a draw-only scale: it does not grow the layout bounds.
+                    .size(diameter * HomeToggleIconFraction)
                     .scale(if (isRunning) pulse else 1f)
             )
         }

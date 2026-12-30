@@ -72,6 +72,8 @@ fun MainDrawerContent(
     drawerState: DrawerState,
     onNavigate: (MainDestination) -> Unit,
     onOpenNearby: () -> Unit = {},
+    showHomeReturn: Boolean = false,
+    onReturnHome: () -> Unit = {},
 ) {
     val drawerScrollState = rememberScrollState()
     val firstItemFocusRequester = remember { FocusRequester() }
@@ -79,9 +81,10 @@ fun MainDrawerContent(
     // (`ModalDrawerSheet` is always composed) and a D-pad walk over the screen behind the closed
     // drawer would otherwise stop on an item nobody sees (report 81, §6).
     val drawerOpen = drawerState.targetValue == DrawerValue.Open
-    // The nearby entry is the last focusable entry of the drawer: the focus search must not
-    // leave the list on either end (report 82, Н2).
-    val drawerEntryCount = drawerItems.size + 1
+    // The last focusable entry of the drawer — the nearby entry, or the start-screen entry
+    // when it is offered (report 84) — is where the focus search must not leave the list
+    // downwards; upwards it stops on the first item (report 82, Н2).
+    val drawerEntryCount = drawerItems.size + 1 + if (showHomeReturn) 1 else 0
     // Which items of the drawer hold the focus right now, by id. The focus request of the
     // first item stops as soon as the user walks through the items with the D-pad.
     val focusedItems = remember { mutableStateMapOf<String, Boolean>() }
@@ -204,6 +207,28 @@ fun MainDrawerContent(
                     .onFocusChanged { onItemFocusChanged("nearby", it.isFocused) }
                     .dpadFocusRing()
             )
+            // Return to the start screen for the remote (T11, report 84): the regular screen has
+            // no way back, only the hidden BACK on its root (BackContext.canReturnHome). The
+            // entry is the last one of the drawer, so the first D-pad item stays "Groups"
+            // (report 82, D4) and the focus search stops on it downwards (Н2).
+            if (showHomeReturn) {
+                val homeBoundary = drawerItemBoundary(drawerItems.size + 1, drawerEntryCount)
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.menu_home_screen)) },
+                    selected = false,
+                    onClick = onReturnHome,
+                    icon = { Icon(painterResource(R.drawable.ic_home_cloud_24dp), contentDescription = null) },
+                    modifier = Modifier
+                        .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .focusProperties {
+                            canFocus = drawerOpen
+                            if (homeBoundary.cancelUp) up = FocusRequester.Cancel
+                            if (homeBoundary.cancelDown) down = FocusRequester.Cancel
+                        }
+                        .onFocusChanged { onItemFocusChanged("home-return", it.isFocused) }
+                        .dpadFocusRing()
+                )
+            }
         }
     }
 }

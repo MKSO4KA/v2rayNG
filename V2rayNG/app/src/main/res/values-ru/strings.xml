@@ -262,6 +262,7 @@
     <string name="home_minimize">Свернуть приложение</string>
     <string name="home_vpn_toggle_off">VPN выключен</string>
     <string name="home_vpn_toggle_on">VPN включён</string>
+    <string name="menu_home_screen">Стартовый экран для пульта</string>
 
     <string name="title_pref_group_all_display">Показывать вкладку «Все»</string>
     <string name="summary_pref_group_all_display">Вкладка, объединяющая профили из всех групп</string>

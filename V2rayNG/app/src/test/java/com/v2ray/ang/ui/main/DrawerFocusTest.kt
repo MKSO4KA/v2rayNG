@@ -141,4 +141,17 @@ class DrawerFocusTest {
             )
         }
     }
+
+    // --- report 84: the entry back to the start screen is the last one of the drawer ------
+
+    @Test
+    fun `the start screen entry closes the downward end of the drawer`() {
+        // 4 destinations + nearby + the start screen entry (report 84): the new last entry
+        // carries the downward boundary, the nearby entry before it no longer does, and the
+        // first entry still carries the upward one — the first focus stays on "Groups".
+        val count = 6
+        assertEquals(DrawerFocusBoundary(cancelUp = true, cancelDown = false), drawerItemBoundary(0, count))
+        assertEquals(DrawerFocusBoundary(cancelUp = false, cancelDown = false), drawerItemBoundary(4, count))
+        assertEquals(DrawerFocusBoundary(cancelUp = false, cancelDown = true), drawerItemBoundary(5, count))
+    }
 }

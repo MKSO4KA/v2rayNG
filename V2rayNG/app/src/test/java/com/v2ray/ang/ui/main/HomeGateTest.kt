@@ -309,4 +309,36 @@ class HomeGateTest {
         assertTrue(options.isEmpty())
         assertTrue(isSmartPoolPlaceholderVisible(options))
     }
+
+    // --- report 84: the drawer entry back to the start screen -------------------------------
+
+    @Test
+    fun `the start screen entry is offered only when the start screen can be shown`() {
+        // TV build: the start screen is the gate of the build, the entry is always offered.
+        assertTrue(shouldOfferHomeScreenReturn(tvBuild = true, homeScreenEnabled = true))
+        assertTrue(shouldOfferHomeScreenReturn(tvBuild = true, homeScreenEnabled = false))
+        // Regular build: only with the "Start screen for the remote" flag on.
+        assertTrue(shouldOfferHomeScreenReturn(tvBuild = false, homeScreenEnabled = true))
+        assertFalse(shouldOfferHomeScreenReturn(tvBuild = false, homeScreenEnabled = false))
+    }
+
+    @Test
+    fun `the offered entry matches the gate of the start screen`() {
+        // The entry is offered exactly when shouldShowHome can show the start screen at all:
+        // with the flag off in the regular build there is no screen to return to (report 84).
+        val cases = listOf(
+            false to false, false to true, true to false, true to true,
+        )
+        cases.forEach { (tvBuild, flag) ->
+            val offered = shouldOfferHomeScreenReturn(tvBuild = tvBuild, homeScreenEnabled = flag)
+            val homeAvailable = shouldShowHome(
+                homeScreenEnabled = flag,
+                hasOverlay = false,
+                isRunning = false,
+                tvBuild = tvBuild,
+                openMainList = false,
+            )
+            assertEquals(homeAvailable, offered, "tvBuild=$tvBuild flag=$flag")
+        }
+    }
 }

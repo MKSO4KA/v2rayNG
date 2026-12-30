@@ -47,6 +47,16 @@ fun shouldShowHome(
     openMainList: Boolean = false,
 ): Boolean = !openMainList && (tvBuild || homeScreenEnabled) && !hasOverlay
 
+/**
+ * Pure visibility of the "start screen" entry of the main screen drawer (T11, report 84):
+ * the entry returns to [HomeScreen], so it is offered exactly when that screen can be
+ * shown — always in the TV build, and in the regular build only with the
+ * [AppConfig.PREF_HOME_SCREEN_ENABLED] flag on. Without the flag the regular build has
+ * no start screen to return to, so the entry stays hidden.
+ */
+fun shouldOfferHomeScreenReturn(tvBuild: Boolean, homeScreenEnabled: Boolean): Boolean =
+    tvBuild || homeScreenEnabled
+
 /** One entry of the SmartPool selector of the start screen (domain ID + label). */
 data class SmartPoolOption(val guid: String, val remarks: String)
 

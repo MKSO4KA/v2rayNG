@@ -44,6 +44,8 @@ fun MainScreen(
     onAction: (MainAction) -> Unit,
     onNavigate: (MainDestination) -> Unit,
     dpadBack: DpadBackController,
+    showHomeReturn: Boolean = false,
+    onReturnHome: () -> Unit = {},
 ) {
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val groups = uiState.groups
@@ -185,6 +187,8 @@ fun MainScreen(
             MainDrawerContent(
                 drawerState = drawerState,
                 onOpenNearby = { onAction(MainAction.OpenNearbyShare) },
+                showHomeReturn = showHomeReturn,
+                onReturnHome = onReturnHome,
                 onNavigate = { route ->
                     scope.launch { drawerState.close() }
                     onNavigate(route)

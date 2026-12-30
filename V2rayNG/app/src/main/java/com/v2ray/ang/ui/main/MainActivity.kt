@@ -175,6 +175,11 @@ class MainActivity : HelperBaseComponentActivity() {
                     }
                 },
                 onNavigate = { route -> navigateTo(route) },
+                showHomeReturn = shouldOfferHomeScreenReturn(
+                    tvBuild = BuildConfig.TV_BUILD,
+                    homeScreenEnabled = homeScreenEnabled,
+                ),
+                onReturnHome = { openMainList = false },
             )
         }
     }

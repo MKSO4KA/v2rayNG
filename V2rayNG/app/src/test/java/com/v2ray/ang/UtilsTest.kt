@@ -56,6 +56,46 @@ class UtilsTest {
     }
 
     @Test
+    fun test_decode_urlSafeBatchWithoutPadding() {
+        val text = (1..20).joinToString("\n") { i ->
+            "trojan://password@192.0.2.$i:443?allowInsecure=1&peer=example.com#$i"
+        } + "\n"
+        val encoded = kotlin.io.encoding.Base64.UrlSafe
+            .withPadding(kotlin.io.encoding.Base64.PaddingOption.ABSENT)
+            .encode(text.encodeToByteArray())
+        assertTrue(encoded.contains('-') || encoded.contains('_'))
+        assertFalse(encoded.contains('+'))
+        assertFalse(encoded.contains('/'))
+        assertEquals(text, Utils.decode(encoded))
+    }
+
+    @Test
+    fun test_decode_standardAlphabet() {
+        val text = "aes-256-gcm:s3cret+pass/word"
+        val encoded = Utils.encode(text, removePadding = true)
+        assertEquals(text, Utils.decode(encoded))
+        assertEquals(text, Utils.decode(Utils.encode(text, removePadding = false)))
+    }
+
+    @Test
+    fun test_decode_withWhitespaceBomAndExtraPadding() {
+        val text = "https://9.234456.xyz/abc.html"
+        val encoded = "aHR0cHM6Ly85LjIzNDQ1Ni54eXovYWJjLmh0bWw="
+        assertEquals(text, Utils.decode(encoded))
+        assertEquals(text, Utils.decode("\uFEFF  aHR0cHM6Ly85\r\nLjIzNDQ1Ni54eXovYWJjLmh0bWw=  "))
+        assertEquals(text, Utils.decode("${encoded}=="))
+    }
+
+    @Test
+    fun test_decode_invalidInputReturnsEmpty() {
+        assertEquals("", Utils.decode("trojan://password@hyphen-host.example/path"))
+        assertEquals("", Utils.decode("abc+def-ghi_jkl/"))
+        assertEquals("", Utils.decode(null))
+        assertEquals("", Utils.decode(""))
+        assertEquals("", Utils.decode("   \r\n  "))
+    }
+
+    @Test
     fun test_isIpAddress() {
         assertFalse(Utils.isIpAddress("114.113.112.266"))
         assertFalse(Utils.isIpAddress("666.666.666.666"))

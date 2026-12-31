@@ -2159,3 +2159,204 @@ Compose-рендер бокса и кнопок-ссылок JVM-тестами 
   устройство `ca8fcf7` не трогалось; на устройстве партия **не проверялась** (этап 3, отчёт 90).
 - Дальше по плану: **T12-10** (Base64) → **T12-11** (`hev-socks5-tunnel` 2.21.0) → приёмка этапа 3
   (отчёт 90).
+
+## Партия 11 (T12-10 Base64 + T12-11 hev 2.21.0)
+
+Ветка `clean-core-upstream-20261230` @ `ef0851a4`, дерево на старте чистое. Изменения **в рабочем
+дереве, не закоммичены**; устройство `ca8fcf7` не трогалось.
+
+### 17.1. T12-10 — Base64 (`acd876d0` + `c5d9141f`): сделано
+
+- **Что было.** `Utils.decode/encode/tryDecodeBase64` — тонкие фасады над
+  `util/EncodingUtils.kt` (там был свой декодер: `Regex("\\s+")` → `java.util.Base64` →
+  `android.util.Base64` как 3-я/4-я попытка, ручная реконструкция padding `(4 − len % 4) % 4`,
+  `trimEnd('=')` только во `decode`). Additive-файл `util/Base64Util.kt` из партии 1
+  (порт `c5d9141f` 1:1, Kotlin-кодек `kotlin.io.encoding.Base64`,
+  `PaddingOption.ABSENT_OPTIONAL` для обоих алфавитов) в дереве **уже был**, но использовался
+  только в `handler/SubscriptionInfoParser.kt` (`decodeBase64: (String) -> String = Base64Util::decode`)
+  и в `test/.../util/Base64UtilTest.kt` (4 теста).
+- **Что сделано.** `util/EncodingUtils.kt` — `decode`, `tryDecodeBase64`, `encode` теперь
+  делегируют в `Base64Util` (`decode(text) = Base64Util.decode(text)`,
+  `tryDecodeBase64(text) = Base64Util.decode(text).takeIf { it.isNotEmpty() }`,
+  `encode = Base64Util.encode(text, removePadding)`); удалены ставший ненужным
+  `private val WHITESPACE_REGEX` и импорт `android.util.Base64`. Итог — та же комбинация, что у
+  апстрима (`acd876d0` перевёл `Utils` на Kotlin-кодек + `c5d9141f` вынес в `Base64Util`), но
+  **фасад `Utils.decode/encode/tryDecodeBase64` сохранён**: у нас на него опираются 19 файлов
+  (`fmt/*`, `handler/AngConfigManager`, `handler/AngSubscriptionUpdater`, `smartpool/SmartSubFetcher`,
+  `util/HttpUtil`, `ui/main/MainActivity`), апстрим же эти вызовы переписал на `Base64Util`
+  напрямую — поведение идентично, потому что обе дороги ведут в `Base64Util`.
+- **Новое поведение, которое пришло вместе с `acd876d0`:** снятие BOM (`trimStart('\uFEFF')`),
+  удаление любых пробельных/переводов строк, оба алфавита (standard → URL-safe), опциональный
+  padding и откат «срезать лишние `=`» (`aHR0c…bWw===`), `encode(removePadding = true)` →
+  `PaddingOption.ABSENT`. `Utils.getDeviceIdForXUDPBaseKey()` по-прежнему на
+  `android.util.Base64` (URL_SAFE | NO_PADDING) — как у апстрима, не менялось.
+- **Тесты.** `test/.../UtilsTest.kt` **+4** (порт тестов `acd876d0` 1:1):
+  `test_decode_urlSafeBatchWithoutPadding`, `test_decode_standardAlphabet`,
+  `test_decode_withWhitespaceBomAndExtraPadding`, `test_decode_invalidInputReturnsEmpty`.
+  Прежние 4 base64-теста `UtilsTest` (пробелы/переносы, без padding, URL-safe, невалидный вход)
+  оставлены. `Base64UtilTest` (4) не менялся.
+- **Не взято (зафиксировано):**
+  - **`c4d3edd5`** (Language enum → опции) — **не взят**, решение Q-7 отчёта 88 (переписывает
+    `Language`-перечисление и все места выбора языка; отдельная задача вне T12).
+  - **geo-ассеты** (`geoip`/`geosite`, `GEO_FILES_SOURCES`, `ui/userasset/**`, коммиты `56897a6c`,
+    `4c122425`, `1e5c694e`, `dedecf31`, `0a55a90f`, `3a363e9c`) — **осознанный пропуск по правилу
+    владельца** (не возвращаем), в дереве их нет (`git grep GEO_FILES_SOURCES` = 0).
+- **Риск.** Кодек Kotlin строже, чем `android.util.Base64` (последний игнорировал часть
+  неалфавитных символов). Проверено общим прогоном: `ShadowsocksFmt`, `SocksFmt`, `VmessFmt`,
+  `V2rayNFmt`, `SubscriptionInfoParser` и `UtilsTest` — все зелёные (883 теста), поведение
+  невалидного входа (`"a"`, `"!!!not-base64!!!"`, пустая строка, `null`) сохранено.
+
+### 17.2. T12-11 — `hev-socks5-tunnel` 2.18.0 → 2.21.0: сделано
+
+- **Указатель сабмодуля.** Было `d9dca26c` (2.18.0), стало **`74a76b9e`** = тег **`2.21.0`**
+  (`git -C hev-socks5-tunnel checkout 2.21.0`, HEAD `74a76b9`). Это **ровно тот коммит, что
+  записан в `upstream/master`**: `git ls-tree upstream/master hev-socks5-tunnel` = `74a76b9eca60…`.
+  Расхождение с отчётами 88 §2.4 и аддендумом §2.2, где назван `17c3cb8f`: **такого объекта в
+  репозитории hev нет** (`git cat-file -t 17c3cb8f` → `fatal: Not a valid object name`) — в
+  отчётах этапа 1 указан несуществующий SHA; фактический апстримный указатель и тег = `74a76b9`.
+- **Объём.** `git rev-list --count 2.18.0..2.21.0` = **107** коммитов (в отчёте 88/аддендуме
+  значилось 91 — фактическое число 107). Вложенные сабмодули hev подтянуты
+  (`git submodule update --init --recursive`): `src/core` `d9c3901`, `third-part/lwip` `8115cd6`
+  (2.2.1.12), `third-part/yaml` `0c82efd` (0.2.5.4), `third-part/hev-task-system` `9d9ecae` (5.13.0).
+- **Что в них (по `git log`/diff 2.18.0..2.21.0):** two-stage UDP timeout для новых сессий
+  (`5510895`), offloads — TSO/USO/jumbo (`767401d`, `7d60461`, `b1ce1e6`, `3f72d3d`), освобождение
+  стека/памяти простаивающих сессий (`9b2c232`, `1883645`, `50d7b41`, `2442a20`, `5a9a6d7`), фикс
+  залипания мелких TCP-записей на delayed ACK (#346 `77231cf`), фикс зависания остановки туннеля
+  (#344 `e383949`), фикс `max-session-count` под churn (#339 `9bb1035`) и off-by-one (`867e1e5`),
+  компактизация мелких пакетов (`70bced9`), `udp-new-timeout` в конфиге, hardening парсинга
+  mapped-DNS (`149f7a2`), wintun ring capacity (Windows, `dff8778`), фиксы утечек fd
+  (`a6aa701`, `86e33de`, `23f0ee7`), фикс зависания при невозможности создать задачу сессии
+  (`da78370`), отказ от MSYS2/нативная Windows-сборка в апстриме (`cb1170d`, `c20a190`) — нас не
+  касается, собираем NDK-шным `Android.mk`.
+- **Сверка `hevc.conf` с нашим кодом (обязательная часть задачи).** Конфиг пишет только
+  `service/TProxyService.kt::buildConfig()` (`VpnBuilderHelper.kt` hev-конфиг не трогает —
+  `git grep hev|tunnel:` по `service/` даёт лишь `TProxyService.kt` и `service/AGENTS.md`). Наши
+  ключи: `tunnel.mtu`, `tunnel.ipv4`, `tunnel.ipv6` (при `PREF_IPV6_ENABLED`),
+  `socks5.port/address/udp/username/password`, `misc.tcp-read-write-timeout`,
+  `misc.udp-read-write-timeout`, `misc.log-level`.
+  - В `src/hev-config.c` 2.21.0 **все они на месте**, ни один не переименован и не удалён,
+    обязательных новых ключей **нет** (`hev_config_reset()` задаёт дефолты для всего).
+  - **Новые ключи 2.21.0 (все опциональные):** `tunnel.offload.{tso,uso,jumbo}` (булевы; дефолт —
+    все три включены), `misc.udp-new-timeout` (мс, дефолт 10000 — «UDP timeout before a session is
+    established»), `misc.wintun-ring-capacity` (только Windows, дефолт 512 KiB).
+  - **Правки конфиг-билдера не потребовались:** `buildConfig()` в `upstream/master` (коммит-указатель
+    `74a76b9`) **байт-в-байт совпадает с нашим** (`git show upstream/master:…/service/TProxyService.kt`
+    — те же 14 `appendLine`, ни одного нового ключа). Мы намеренно оставлены 1:1 с апстримом.
+- **Offload на Android — разобрано, риска в старте нет, но проверять на устройстве.** Проба
+  полностью защитная (`src/hev-tunnel-linux.c::hev_tunnel_set_offload`): любой сбой
+  (`TUNGETIFF`/`TUNGETVNETHDRSZ`/`TUNSETOFFLOAD`) и отсутствие `IFF_VNET_HDR` на fd → откат на
+  плоские пакеты. У `VpnService`-fd `IFF_VNET_HDR` нет → в лог пойдёт
+  `socks5 tunnel offload: -tso -uso +jumbo` и туннель работает обычными пакетами. Нюанс: флаг
+  `JUMBO` выставляется **до** проверки `IFF_VNET_HDR` (`tun_offload = offload & JUMBO`), поэтому на
+  Android он остаётся включённым и `hev-socks5-tunnel.c` вызывает `tcp_pcb_set_gso(pcb)` — сегменты
+  до 64K пишутся в tun «плоскими» пакетами (расчёт поставщика: ядро их принимает; комментарий к
+  ключу: «disable it if the traffic is forwarded to other interfaces» — у нас не forwarded).
+  **Проверить на устройстве на этапе 3** (T1: 10807→204, VPN поднимается, T9 LAN sharing); если
+  пойдут проблемы с крупными сегментами — добавить в `buildConfig()`
+  `tunnel: offload: jumbo: false` (сейчас не добавляли, чтобы остаться 1:1 с апстримом).
+- **Сборка.** `make tunnel` = **OK с первой попытки** (3m20s, NDK `28.2.13676358`,
+  `APP_ABI="armeabi-v7a arm64-v8a x86 x86_64"`). `make deploy` = **OK**; `guard_aar`:
+  `submodule HEAD` = `recorded pointer` = `00e805b705cbdb1bd935450e62bdf56558241e3c`, штампа
+  `V2rayNG/app/libs/libv2ray.aar.commit` не было → **WARN** (не FATAL: `AAR_GUARD_STRICT` не задан),
+  затем `deploy` сам перештамповал `libv2ray.aar.commit` = `00e805b7…`; guard **не сломан**, повторный
+  `make deploy` даст `[OK]` (WARN снят). Побочно `deploy` перекопировал `libv2ray.aar` из
+  `AndroidLibXrayLite` (55 085 098 Б — тот же, что был; `make core` не запускался).
+- **`.so` (4 ABI, `V2rayNG/app/libs/<abi>/`, mtime 10:56 local):** `libhev-socks5-tunnel.so` —
+  arm64-v8a **362 168 Б**, armeabi-v7a **247 852 Б**, x86 **347 308 Б**, x86_64 **360 344 Б**
+  (+ `hev-socks5-tunnel-bin` 257 304 / 174 104 / 253 000 / 254 944 Б). В новом `.so` найдены строки
+  2.21.0: `socks5 tunnel offload`, `udp-new-timeout`, `wintun-ring-capacity` —
+  подтверждение, что собрался именно 2.21.0. `V2rayNG/app/libs` в `.gitignore` (строка 30),
+  поэтому `git status` показывает только `M hev-socks5-tunnel` (указатель) + 2 Kotlin-файла.
+
+### 17.3. Файлы партии 11
+
+| Файл | Что |
+|---|---|
+| `V2rayNG/app/src/main/java/com/v2ray/ang/util/EncodingUtils.kt` | `M`, 35 строк диффа (делегирование в `Base64Util`, минус `WHITESPACE_REGEX` и импорт `android.util.Base64`) |
+| `V2rayNG/app/src/test/java/com/v2ray/ang/UtilsTest.kt` | `M`, +40 (4 теста из `acd876d0`) |
+| `hev-socks5-tunnel` (gitlink) | `M`, `d9dca26` → `74a76b9` (2.21.0) |
+| `docs/reports/89-t12-upstream-xray-fix.md` | этот раздел (§17) |
+| `docs/state/t12.md` | секция «Этап 2 (отчёт 89) — партия 11» |
+
+Сборка сабмодуля: `hev-socks5-tunnel` (+ его вложенные `src/core`, `third-part/lwip`,
+`third-part/yaml`, `third-part/hev-task-system` подтянуты на коммиты 2.21.0), результат —
+`V2rayNG/app/libs/<abi>/libhev-socks5-tunnel.so` (+ `hev-socks5-tunnel-bin`), `E:/v2rayNG/libs` и
+`E:/v2rayNG/obj` (не в git).
+
+### 17.4. Проверки партии 11 (числа из артефактов)
+
+- **UNIT:** `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache --console=plain` = **BUILD
+  SUCCESSFUL 2m45s**; XML `V2rayNG/app/build/test-results/testFdroidDebugUnitTest/` —
+  **143 набора / 883 теста / 0 failures / 0 errors / 1 skipped** (было 143/879 — ровно +4 теста
+  `UtilsTest`, наборов не прибавилось; `UtilsTest` — 14 тестов, все PASSED).
+- **Грепы 7 запретов clean-core** по добавленным строкам изменённых файлов (**44** строки диффа) = **0**
+  (`POLICYGROUP|policyGroup`, `res/layout`, `*Binding`, `BaseActivity`, `V2RayVpnService`,
+  `V2rayConfigManager`, `V2RayServiceManager`, `DIAG`, `.protect(`, `println(`).
+- **Линт:** `:app:lintFdroidDebug` → `V2rayNG/app/build/reports/lint-results-fdroidDebug.txt`:
+  **0 errors / 287 warnings / 2 hints** (порог 287 соблюдён).
+- **Обвязка:** `python -m unittest discover -s scripts/ui -p "test_app_ui.py"` —
+  **Ran 103 tests in 9.289s — OK**.
+- **APK:** `:app:assembleFdroidDebug :app:assembleTvDebug` = **BUILD SUCCESSFUL 2m55s**
+  (11:08:45–11:08:51 local): `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` **34 215 968 Б** (11:08:48;
+  `output-metadata.json`: versionCode **5076901** arm64-сплит, база 5076900, versionName `2.4.9`),
+  `v2rayNG_2.4.9_arm64-v8a.apk` (tv) **34 215 868 Б** (11:08:45; versionCode **4000769**, `2.4.9`);
+  universal 79 991 581 / 79 991 485 Б. Внутри обоих APK `lib/arm64-v8a/libhev-socks5-tunnel.so` =
+  **362 168 Б** и содержит строки 2.21.0 (`socks5 tunnel offload` ×2, `udp-new-timeout`,
+  `wintun-ring-capacity`), `libgojni.so` 35 702 168 Б (не менялся), 641 запись.
+- **Сабмодуль:** `git -C hev-socks5-tunnel log --oneline -1` = `74a76b9`, `git submodule status`
+  внутри hev — все 4 вложенных на коммитах 2.21.0 (без `+`/`-`).
+
+### 17.5. Отклонения
+
+1. **Фасад `Utils.decode/encode/tryDecodeBase64` оставлен** (апстрим его удалил, переведя вызовы на
+   `Base64Util`): у нас на него завязаны 19 файлов clean-core; поведение то же (делегирование в
+   `Base64Util`).
+2. **`c4d3edd5` (Language) не взят** — Q-7; **geo-ассеты не возвращались** — правило владельца.
+3. **Конфиг `hevc.conf` не менялся** — все наши ключи живы, новых обязательных нет, билдер
+   апстрима 1:1 с нашим. `tunnel.offload` намеренно не задаём (дефолт апстрима).
+4. **Указатель `17c3cb8f` из отчётов 88/аддендума не существует** в репозитории hev; фактический
+   апстримный указатель и тег 2.21.0 = `74a76b9`; число коммитов в диапазоне — **107**, не 91.
+5. `make deploy` заново скопировал `libv2ray.aar` из сабмодуля и **создал** штамп
+   `V2rayNG/app/libs/libv2ray.aar.commit` (`00e805b7…`); файл в `.gitignore`, в git не попадёт.
+
+### 17.6. Риски
+
+- **Offload/jumbo на Android** (см. §17.2): проба защитная, но `JUMBO` остаётся включённым и на
+  `VpnService`-fd (нет `IFF_VNET_HDR`) → сегменты до 64K в tun. Проверка на устройстве обязательна
+  (этап 3); откат — одна строка в `buildConfig()` (`offload: jumbo: false`) или возврат указателя
+  сабмодуля на `d9dca26` + `make tunnel && make deploy`.
+- **Base64-кодек стал строже** (Kotlin вместо `android.util.Base64`) — все существующие тесты
+  форматов/подписок зелёные; риск остаётся только для «мусорного» base64 из чужих подписок
+  (раньше android-декодер мог молча игнорировать часть символов, теперь такой вход даёт `""`, и
+  импорт падает на следующую ветку разбора — в `AngConfigBatchImporter` второй попытки
+  `parseBatchConfig(server)` уже есть).
+- **107 коммитов hev** меняют память/таймауты/стек-аллокатор (`hev-task-system` 5.13.0): нагрузочный
+  сценарий на устройстве (долгий VPN, много сессий, T9 LAN sharing) — этап 3.
+
+### 17.7. Что дальше
+
+- **T12-этап 2 закрыт**: T12-1…T12-15 распределены по партиям 1–11 (T12-10 сужен до Base64 по
+  правилу владельца и Q-7). Открытые решения за оркестратором/владельцем: **редактор
+  routing-ruleset'ов** (отчёт §16.7 п.1, 5 SHA T12-9) — «не возвращаем» или отдельная задача **L**.
+- **Этап 3 — приёмка на `ca8fcf7` (отчёт 90):** `adb install -r` сборки 2.4.9/769 (fdroid) и
+  4_000_769 (tv); VPN поднимается на новом hev 2.21.0 (T1: 10807→204, T9 LAN sharing) → отдельно
+  посмотреть крупные TCP-сегменты/стабильность сессий; `[HomeFocus] start focus ok` в `/log`;
+  C10/C11/C12; «Настройки» с пульта; `online_sub` и локальная подписка (2–3 обновления, пересборка
+  пула SmartPool); xdrive/MASQUE-профили; инфо-бокс подписки (Compose-рендер).
+- Кандидаты, не взятые (из §16.9): `904c9ace`, `35976757`, `eed5e2d7`, `eedb287c`, `4ea9bd95`,
+  `c4d3edd5`.
+
+### 17.8. Состояние для следующего агента
+
+- В рабочем дереве (не закоммичено, ветка `clean-core-upstream-20261230` @ `ef0851a4`):
+  `M V2rayNG/app/src/main/java/com/v2ray/ang/util/EncodingUtils.kt`,
+  `M V2rayNG/app/src/test/java/com/v2ray/ang/UtilsTest.kt`, `M hev-socks5-tunnel` (указатель
+  `d9dca26` → `74a76b9`), `M docs/reports/89-t12-upstream-xray-fix.md`, `M docs/state/t12.md`.
+  **Коммитить — оркестратору**; при коммите добавить `git add hev-socks5-tunnel` (указатель 2.21.0).
+- Собранные 2.21.0 `.so` уже лежат в `V2rayNG/app/libs/<abi>/` (в `.gitignore`), APK этой партии
+  собраны с ними; `hev-socks5-tunnel` и вложенные сабмодули — на коммитах 2.21.0 (detached).
+- Числа на этом состоянии: UNIT **143/883/0/0/1**, линт **0 errors / 287 warnings / 2 hints**,
+  `test_app_ui.py` **103 OK**; грепы запретов **0** (44 добавленные строки); APK — см. §17.4.
+- Не тронуты: тулчейн, версия приложения (`769` / `2.4.9`), `AndroidLibXrayLite` (`00e805b`,
+  `make core` не запускался), `scripts/ui/**`, `.gitignore`, geo-ассеты; устройство `ca8fcf7` не
+  трогалось.

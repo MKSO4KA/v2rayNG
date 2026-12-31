@@ -89,7 +89,11 @@ data class V2rayNShareItem(
         )
     }
 
-    fun toProfileItem(): ProfileItem {
+    /**
+     * Возвращает null для ConfigType, который приложение не умеет представить: вызывающий
+     * пропускает только эту запись, а не всю пачку (upstream ecfc3891).
+     */
+    fun toProfileItem(): ProfileItem? {
         val configType = when (ConfigType) {
             1 -> EConfigType.VMESS
             2 -> EConfigType.CUSTOM
@@ -101,7 +105,7 @@ data class V2rayNShareItem(
             // 8 -> EConfigType.TUIC
             9 -> EConfigType.WIREGUARD
             10 -> EConfigType.HTTP
-            else -> error("Unknown ConfigType: $ConfigType")
+            else -> return null
         }
         val network = if (configType == EConfigType.HYSTERIA2) "hysteria" else
             when (Network) {

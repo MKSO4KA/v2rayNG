@@ -33,14 +33,16 @@ object SmartSubFetcher {
         secret: String? = null,
         profile: MimicryProfile? = null,
         subId: String? = null,
-        cycle: SubUpdateCycle? = null
+        cycle: SubUpdateCycle? = null,
+        /** Заголовки прямого 2xx-ответа подписки: из них читается информация аккаунта. */
+        onResponseHeaders: ((okhttp3.Headers) -> Unit)? = null
     ): String {
         val prof = profile ?: MimicryProfile()
         var content = if (subId == null) {
             fetchLegacyRawContent(subUrl, prof)
         } else {
             val activeCycle = cycle ?: SubUpdateCycleRegistry.current(subId) ?: SubUpdateCycle(0L, subId)
-            fetchViaSubUpdateCascade(subUrl, prof, activeCycle)
+            fetchViaSubUpdateCascade(subUrl, prof, activeCycle, onResponseHeaders)
         }
         if (content.isBlank()) return ""
 
@@ -74,7 +76,12 @@ object SmartSubFetcher {
     }
 
     /** T6-3: каскад подписки с ЧС цикла и перебором нод (см. [SubUpdateCascade]). */
-    private fun fetchViaSubUpdateCascade(subUrl: String, prof: MimicryProfile, cycle: SubUpdateCycle): String {
+    private fun fetchViaSubUpdateCascade(
+        subUrl: String,
+        prof: MimicryProfile,
+        cycle: SubUpdateCycle,
+        onResponseHeaders: ((okhttp3.Headers) -> Unit)? = null
+    ): String {
         val cascade = SubUpdateCascade(
             directFetcher = { url, p -> fetchDirectAttempt(url, p) },
             profileFetcher = { url, p -> fetchViaProfileSocksAttempt(url, p) },
@@ -86,12 +93,15 @@ object SmartSubFetcher {
             hasPoolSession = { SubUpdateProcessState.hasPoolSession() }
         )
         val attempt = cascade.run(subUrl, prof, cycle)
+        // Заголовки есть только у прямого уровня: остальные идут через ноду/эфемерный пул.
+        attempt.headers?.let { onResponseHeaders?.invoke(it) }
         return if (attempt.accepted) attempt.body.orEmpty() else ""
     }
 
     private fun fetchDirectAttempt(url: String, prof: MimicryProfile): SubFetchAttempt {
-        val resp = fetchDirectResponse(url, prof)
-        return SubFetchAttempt(status = resp.status, body = resp.body, error = resp.error)
+        var headers: okhttp3.Headers? = null
+        val resp = fetchDirectResponse(url, prof) { headers = it }
+        return SubFetchAttempt(status = resp.status, body = resp.body, error = resp.error, headers = headers)
     }
 
     private fun fetchViaPoolNodesAttempt(url: String, prof: MimicryProfile, cycle: SubUpdateCycle): SubFetchAttempt {
@@ -446,7 +456,11 @@ object SmartSubFetcher {
      * Прямой запрос с мимикрией. Возвращает статус и тело: не-2xx — это провал уровня (раньше
      * 404/403 с непустым телом считался успехом и «съедал» весь каскад, отчёт 48 §3).
      */
-    private fun fetchDirectResponse(subUrl: String, prof: MimicryProfile): SubHttpResponse {
+    private fun fetchDirectResponse(
+        subUrl: String,
+        prof: MimicryProfile,
+        onResponseHeaders: ((okhttp3.Headers) -> Unit)? = null
+    ): SubHttpResponse {
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
@@ -458,6 +472,7 @@ object SmartSubFetcher {
             .let { applyMimicryProfile(it, prof) }
             .build()
         return client.newCall(req).execute().use { resp ->
+            if (resp.isSuccessful) onResponseHeaders?.invoke(resp.headers)
             val bytes = resp.body?.bytes() ?: ByteArray(0)
             val body = if (bytes.isEmpty()) "" else decompressIfNeeded(bytes, resp.header("Content-Encoding"))
             SubHttpResponse(resp.code, body, null)

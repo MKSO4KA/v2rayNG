@@ -6,10 +6,12 @@ import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.dto.entities.SubscriptionUsageInfo
 import com.v2ray.ang.smartpool.gist.GistAutoRuleProvider
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
+import okhttp3.Headers
 import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,12 +46,36 @@ object AngSubscriptionUpdater {
         // WorkManager, автообновление пула, импорт по схеме): ЧС нод живёт только внутри цикла.
         return runWithCycle(it.guid, it.subscription.remarks) { cycle ->
             LogUtil.i(com.v2ray.ang.smartpool.SmartPoolConstants.TAG, "📥 [Подписка] Запрос обновления: '${it.subscription.remarks}' (URL: $url)")
+            // b8d13bf5: данные аккаунта из заголовков ответа панели (трафик/срок/ссылки). Пока только
+            // копятся в SubscriptionItem.usageInfo — экран подписки читает их в партии C.
+            var usageInfo: SubscriptionUsageInfo? = null
+            // Уровни «через ноду» и эфемерный пул заголовков не несут, поэтому пустой разбор
+            // обнуляет данные только тогда, когда заголовки реально пришли (панель их сняла).
+            var usageInfoHeadersSeen = false
+            val captureUsageInfo: (Headers) -> Unit = { headers ->
+                usageInfoHeadersSeen = true
+                usageInfo = SubscriptionInfoParser.parse(
+                    userInfo = headers["Subscription-Userinfo"],
+                    profileTitle = headers["Profile-Title"],
+                    supportUrl = headers["Support-Url"],
+                    webPageUrl = headers["Profile-Web-Page-Url"],
+                )
+                usageInfo?.let { info ->
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "📊 [Подписка] Данные аккаунта '${it.subscription.remarks}': " +
+                            "used=${info.used} total=${info.total} expire=${info.expire} " +
+                            "title=${info.title != null} links=${info.supportUrl != null || info.webPageUrl != null}"
+                    )
+                }
+            }
             var configText = runCatching {
                 com.v2ray.ang.smartpool.SmartSubFetcher.fetchRawContentWithCascade(
                     url,
                     profile = it.subscription.toMimicryProfile(),
                     subId = it.guid,
-                    cycle = cycle
+                    cycle = cycle,
+                    onResponseHeaders = captureUsageInfo
                 )
             }.getOrDefault("")
 
@@ -63,7 +89,9 @@ object AngSubscriptionUpdater {
                     proxyUsername = SettingsManager.getSocksUsername(),
                     proxyPassword = SettingsManager.getSocksPassword()
                 )
-                configText = runCatching { HttpUtil.getUrlContentWithUserAgent(req) }.getOrDefault("")
+                configText = runCatching {
+                    HttpUtil.getUrlContentWithUserAgent(req, captureUsageInfo)
+                }.getOrDefault("")
             }
             if (configText.isEmpty()) {
                 LogUtil.w(
@@ -103,6 +131,9 @@ object AngSubscriptionUpdater {
                     }
                 }
                 it.subscription.lastUpdated = System.currentTimeMillis()
+                // Перезаписывается на каждом успешном обновлении с заголовками: если панель
+                // перестала их слать, инфо-бокс исчезает (как у апстрима b8d13bf5).
+                if (usageInfoHeadersSeen) it.subscription.usageInfo = usageInfo
                 com.v2ray.ang.smartpool.SubscriptionUpdateCoordinator.markUpdated(it.guid)
                 MmkvManager.encodeSubscription(it.guid, it.subscription)
                 ensureAutoGroupPools(it.guid, it.subscription)

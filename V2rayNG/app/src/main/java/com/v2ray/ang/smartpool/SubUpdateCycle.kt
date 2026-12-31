@@ -39,7 +39,9 @@ data class SubFetchAttempt(
     val via: String = "",
     val viaRemarks: String? = null,
     val viaPort: Int? = null,
-    val nodes: Int = 0
+    val nodes: Int = 0,
+    /** Заголовки прямого ответа: из них берётся информация аккаунта (трафик/срок/ссылки). */
+    val headers: okhttp3.Headers? = null
 ) {
     /** Уровень «получено»: 2xx и непустое тело (полезность payload проверяет каскад). */
     val accepted: Boolean get() = status != null && status in 200..299 && !body.isNullOrBlank()

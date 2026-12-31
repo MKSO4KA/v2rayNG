@@ -70,6 +70,18 @@ class MainActivity : HelperBaseComponentActivity() {
     private var smartPoolProfiles by mutableStateOf<List<StoredProfile>>(emptyList())
 
     /**
+     * Upstream 9c71c260 по смыслу: импорт из intent (UrlSchemeActivity) идёт асинхронно и
+     * заканчивается уже после открытия этого экрана, поэтому список перечитывается по extra
+     * (MainActivity объявлена с launchMode="singleTask").
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT, false)) {
+            mainViewModel.onAction(MainAction.RefreshGroups)
+        }
+    }
+
+    /**
      * "Open app" of the start screen: the regular screen is shown on top of it.
      * In the TV build the start screen is the gate of both builds, so BACK on the root
      * of the regular screen returns here (T11, defect D1).

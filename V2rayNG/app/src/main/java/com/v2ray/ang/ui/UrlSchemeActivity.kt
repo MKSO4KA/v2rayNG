@@ -14,6 +14,7 @@ import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.main.MainActivity
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URLDecoder
@@ -77,14 +78,28 @@ class UrlSchemeActivity : BaseComponentActivity() {
             LogUtil.i(AppConfig.TAG, decodedUrl)
             lifecycleScope.launch(Dispatchers.IO) {
                 val (count, countSub) = AngConfigManager.importBatchConfig(decodedUrl, "", false)
-                withContext(Dispatchers.Main) {
+                // Экран закрывается сразу после старта MainActivity, поэтому финальный шаг идёт
+                // вне отменяемого контекста: тост и просьба перечитать список.
+                withContext(Dispatchers.Main + NonCancellable) {
                     if (count + countSub > 0) {
                         toast(R.string.import_subscription_success)
+                        requestMainListRefresh()
                     } else {
                         toast(R.string.import_subscription_failure)
                     }
                 }
             }
+        }
+    }
+
+    /** Upstream 9c71c260 по смыслу: MainActivity (launchMode=singleTask) перечитывает список по extra. */
+    private fun requestMainListRefresh() {
+        runCatching {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                putExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT, true)
+            })
+        }.onFailure {
+            LogUtil.w(AppConfig.TAG, "Failed to request main list refresh after import", it)
         }
     }
 }

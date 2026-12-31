@@ -90,6 +90,11 @@ object AngConfigBatchImporter {
         return Pair(v2raynProfiles + configs, telemetry.build())
     }
 
+    /**
+     * @param subid подписка-владелец; пустой — импорт без подписки (ссылка, QR, текст), который
+     * ничего не заменяет (upstream fe8f0315): пустой subid складывает профили в группу по
+     * умолчанию, а её профили никакая подписка восстановить не может.
+     */
     fun commitProfiles(configs: List<ParsedProfile>, subid: String, append: Boolean) {
         val keyToProfile = linkedMapOf<String, ProfileItem>()
         val rawConfigs = mutableMapOf<String, String>()
@@ -98,7 +103,7 @@ object AngConfigBatchImporter {
             keyToProfile[key] = parsed.profile
             parsed.rawConfig?.let { raw -> rawConfigs[key] = raw }
         }
-        MmkvManager.saveServerProfiles(keyToProfile, rawConfigs, subid, append)
+        MmkvManager.saveServerProfiles(keyToProfile, rawConfigs, subid, append || subid.isBlank())
     }
 
     fun parseCustomConfigServer(server: String?, subid: String, append: Boolean, logTelemetry: Boolean = true): Int {

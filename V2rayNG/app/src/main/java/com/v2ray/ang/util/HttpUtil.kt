@@ -7,6 +7,7 @@ import com.v2ray.ang.dto.UrlContentRequest
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -49,7 +50,10 @@ object HttpUtil {
     }
 
     @Throws(IOException::class)
-    fun getUrlContentWithUserAgent(request: UrlContentRequest): String {
+    fun getUrlContentWithUserAgent(
+        request: UrlContentRequest,
+        onResponseHeaders: ((Headers) -> Unit)? = null
+    ): String {
         // The origin is computed once: headers and credentials of the subscription must never leak
         // to a host the redirect lands on.
         var currentUrl = request.url?.toHttpUrlOrNull() ?: throw IOException("Invalid request URL")
@@ -89,7 +93,10 @@ object HttpUtil {
                         currentUrl = nextUrl
                         return@use
                     }
-                    response.isSuccessful -> return response.body?.string() ?: ""
+                    response.isSuccessful -> {
+                        onResponseHeaders?.invoke(response.headers)
+                        return response.body?.string() ?: ""
+                    }
                     else -> throw IOException("Request failed with status code ${response.code}")
                 }
             }

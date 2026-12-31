@@ -102,6 +102,9 @@ object AppConfig {
     const val BROADCAST_ACTION_SERVICE = "$ANG_PACKAGE.action.service"
     const val BROADCAST_ACTION_ACTIVITY = "$ANG_PACKAGE.action.activity"
 
+    /** Intent extras. Refresh the server list after an import that ran outside MainActivity. */
+    const val EXTRA_REFRESH_AFTER_IMPORT = "$ANG_PACKAGE.extra.REFRESH_AFTER_IMPORT"
+
 
     /** Tags for different proxy modes. */
     const val TAG_PROXY = "proxy"

@@ -16,6 +16,9 @@ data class SubscriptionItem(
     var allowInsecureUrl: Boolean = false,
     var userAgent: String? = null,
     var requestHeaders: String? = null,
+    // Account info a subscription panel sends in the response headers (upstream b8d13bf5);
+    // written on every successful update, read by the subscription info box.
+    var usageInfo: SubscriptionUsageInfo? = null,
     var mimicryModel: String? = null,
     var mimicryHwid: String? = null,
     var mimicryOs: String? = null,

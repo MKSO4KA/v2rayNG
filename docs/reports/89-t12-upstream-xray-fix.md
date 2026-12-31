@@ -1286,3 +1286,200 @@ diff с апстримом (тестов на гистерию в дереве �
   **103 OK**; грепы запретов 0 (267 добавленных строк).
 - Тулчейн/версия приложения (`769` / `2.4.9`) не менялись; устройство `ca8fcf7` не трогалось; на
   устройстве партия **не проверялась** (этап 3, отчёт 90).
+
+## Партия 7 (T12-8 подписки, партия A)
+
+Ветка `clean-core-upstream-20261230` @ `1eb5f750`; всё перенесено **вручную** в наши файлы
+(у апстрима `ui/mobile/**` = наш `ui/**`, `vm/**` у нас нет). Изменения — **в рабочем дереве, не
+закоммичены**. Апстрим-база: `refs/remotes/upstream/master` = `49a17b3d`.
+
+### 13.1. Подключение additive-файлов: `SubscriptionInfoParser` + `SubscriptionUsageInfo` (апстрим `b8d13bf5`, только данные/вызовы/хранение, без UI)
+
+`handler/SubscriptionInfoParser.kt` и `dto/entities/SubscriptionUsageInfo.kt` лежали в дереве с партии 1
+(merge, отчёт 89 §2.3) и **никем не вызывались** — тест `SubscriptionInfoParserTest` (9 тестов) проверял
+парсер в вакууме. Подключено по образцу `b8d13bf5` (в апстриме парсер зовёт `AngConfigManager.updateConfigViaSub`;
+у нас путь обновления живёт в `AngSubscriptionUpdater`):
+
+- `dto/entities/SubscriptionItem.kt`: `+usageInfo: SubscriptionUsageInfo? = null` — хранилище как у
+  апстрима (JSON внутри элемента подписки в MMKV `SUB`), новых MMKV-хранилищ не заводилось.
+- `dto/GroupMapItem.kt`: `+usageInfo: SubscriptionUsageInfo? = null` (тем же коммитом у апстрима) —
+  поле-данные для будущего инфо-бокса; **UI его пока не читает** (партия C).
+- `ui/main/MainViewModel.kt` (`setupGroupTab`): `GroupMapItem(guid, remarks, it.subscription.usageInfo)`.
+- `util/HttpUtil.kt`: `getUrlContentWithUserAgent(request, onResponseHeaders: ((Headers) -> Unit)? = null)`
+  — callback только на `isSuccessful` (как у апстрима); наш редирект-гард (`isSameOrigin`/`isHttpsDowngrade`,
+  U1-1) не тронут.
+- `smartpool/SubUpdateCycle.kt`: `SubFetchAttempt +headers: okhttp3.Headers? = null`.
+- `smartpool/SmartSubFetcher.kt`: `fetchRawContentWithCascade(..., onResponseHeaders)`; заголовки прямого
+  2xx снимаются в `fetchDirectResponse` и едут в `SubFetchAttempt`, каскад отдаёт их наружу. Уровни
+  «через ноду»/эфемерный пул заголовков не несут — там callback не вызывается.
+- `handler/AngSubscriptionUpdater.kt` (`updateConfigViaSub`): `captureUsageInfo` собирает
+  `Subscription-Userinfo`, `Profile-Title`, `Support-Url`, `Profile-Web-Page-Url` → `SubscriptionInfoParser.parse(...)`;
+  лог `📊 [Подписка] Данные аккаунта '<remarks>': used=… total=… expire=… title=… links=…` (без адресов/UUID);
+  на успешном обновлении `it.subscription.usageInfo = usageInfo` перед `MmkvManager.encodeSubscription`.
+- **Отклонение (осознанное):** запись только если заголовки реально пришли (`usageInfoHeadersSeen`). У
+  апстрима обновление всегда прямое, и пустой разбор означает «панель сняла заголовки → бокс исчезает».
+  В нашем каскаде подписка часто приходит через ноду/эфемерный пул (заголовков нет) — без флага такие
+  обновления стирали бы уже собранные данные аккаунта. Семантика «панель перестала слать → чистим»
+  сохранена: пустой разбор при **пришедших** заголовках обнуляет `usageInfo`.
+- **Не тронуто:** мимикрия-заголовки (`applyMimicryProfile`), порядок уровней и ЧС цикла в
+  `fetchRawContentWithCascade`/`SubUpdateCascade`, `AngConfigBatchImporter.parseBatchConfig` и
+  `SubParseTelemetry` (строка `📋 [Sub] lines=… uri=… parsed=… failed=… schemes=…` на месте),
+  `GistSyncManager`, `SmartPoolManager` (`scope`/`normalizeTargetSubId`), `SmartPoolSubUpdateSharedState`.
+
+### 13.2. `fe8f0315` — «Keep the default group when importing a link or QR code (#6635)»
+
+- `handler/AngConfigBatchImporter.kt` (`commitProfiles`): `MmkvManager.saveServerProfiles(keyToProfile,
+  rawConfigs, subid, append || subid.isBlank())` + KDoc параметра. Пустой `subid` (ссылка, QR, текст,
+  `UrlSchemeActivity`) складывает профили в группу по умолчанию, а `append = false` вычищал её профили
+  (кроме SMART_POOL) — теперь импорт без подписки ничего не заменяет; обновление подписки со своим
+  `subid` по-прежнему заменяет свои профили.
+- Тесты: `test/.../handler/SubscriptionIndexTest.kt` +2 — `importWithoutSubscriptionKeepsDefaultGroupAndSelection`,
+  `subscriptionUpdateStillReplacesItsProfiles`. Инфраструктура теста приведена к апстримной: `main`,
+  `profiles`, `raws`, `affiliations` — `MockMakers.SUBCLASS` (inline-мок не может `MMKV.lock/unlock` из
+  `withProfileIndexLock`), в `@BeforeAll` добавлены хранилища `PROFILE_FULL_CONFIG`/`SERVER_RAW`/`SERVER_AFF`
+  и предполётные `decodeServerConfig`/`decodeServerRaw`/`decodeServerAffiliationInfo`.
+- **Адаптация ассертов:** наш `saveServerProfiles` не удаляет профили из `PROFILE_FULL_CONFIG` и не
+  меняет `SELECTED_SERVER` (у апстрима это делает другой слой), поэтому проверки
+  `removeValuesForKeys`/смены выбранного не переносились — проверяется состав `SUB_SERVERS_*` и
+  неизменность `SELECTED_SERVER`.
+
+### 13.3. `b6f19bbc` — «Set the destination subscription on imported v2rayN profiles (#6676)»
+
+- `fmt/V2rayNFmt.kt` (`parse`): `profile.subscriptionId = subId`. Тест
+  `importedProfilesBelongToTheImportingSubscription`.
+- Поля `policyGroupSubscriptionId` из апстримного контекста — **н/п** (policy-group в clean-core вырезан).
+
+### 13.4. `ecfc3891` — «skip unsupported v2rayn:// entries instead of the whole batch (#6463)»
+
+- `dto/V2rayNShareItem.kt`: `toProfileItem(): ProfileItem?`, `else -> return null` вместо `error(...)`.
+  Наши представимые `ConfigType`: 1–7, 9, 10; 8 (TUIC), 11 (AnyTLS), 13 (Naive/Custom), 101, 102 теперь
+  пропускаются по одной записи, а не роняют весь `V2rayNFmt.parse` (и всю подписку вместе с ним).
+- `fmt/V2rayNFmt.kt` (`parse`): неподдерживаемая запись пропускается сама по себе; **все** записи без
+  `IndexId` сохраняются; дедуп по `IndexId` — первая побеждает (раньше все записи без `IndexId`
+  склеивались в ключ `""` и выживала одна).
+- **Н/п из коммита:** `policyGroupFilter`/`proxyChainProfileList` и правило «группа, у которой все
+  перечисленные члены пропущены, отбрасывается» — в clean-core нет ни policy-group, ни proxy-chain
+  (`EConfigType`/`ProfileItem` без соответствующих типов и полей), поэтому блок членов группы не
+  переносился.
+- Тесты: `test/.../fmt/V2rayNFmtTest.kt` +3 — `unsupportedConfigTypeSkipsOnlyThatEntry`,
+  `entriesWithoutIndexIdAreAllKept`, `duplicateIndexIdKeepsFirstEntry`. Адаптация: без апстримного
+  `mockStatic(Base64)` — наш `Utils.decode` → `EncodingUtils` декодирует через `java.util.Base64`
+  (URL-safe + padding), в JVM это работает нативно.
+
+### 13.5. `d3d4c1ec` — «show proxy chain members for v2rayN subscription imports (#6500)»: **н/п**
+
+Proxy-chain в clean-core отсутствует (U1, отчёт 43): в `EConfigType`/`ProfileItem` нет `PROXYCHAIN`/
+`proxyChainProfileList`, а наш `V2rayNFmt.parse` цепочек не собирает вовсе (`ConfigType = 102` после
+`ecfc3891` просто пропускается). Единственная правка коммита — `profile.description =
+remarks.joinToString(" -> ")` для `ConfigType == 102` — без самого типа неприменима.
+
+### 13.6. `9c71c260` — «Bug fix» (обновление списка после импорта из intent): применён **по смыслу**
+
+- `AppConfig.kt`: `EXTRA_REFRESH_AFTER_IMPORT = "$ANG_PACKAGE.extra.REFRESH_AFTER_IMPORT"` (как у апстрима).
+- `ui/main/MainActivity.kt`: `onNewIntent` → `if (intent.getBooleanExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT,
+  false)) mainViewModel.onAction(MainAction.RefreshGroups)` (`MainActivity` объявлена с
+  `launchMode="singleTask"`, поэтому повторный старт доставляет extra через `onNewIntent`, а не создаёт
+  второй экран).
+- `ui/UrlSchemeActivity.kt`: после успешного импорта (`count + countSub > 0`) вызывается
+  `requestMainListRefresh()` (второй `startActivity(MainActivity)` с extra, ошибка логируется).
+  Финальный блок переведён на `Dispatchers.Main + NonCancellable`: экран закрывается (`finish()`) сразу
+  после старта `MainActivity`, импорт идёт асинхронно, и `lifecycleScope` отменяется на `ON_DESTROY` —
+  иначе ни тост, ни запрос обновления не выполнялись бы.
+- **Отклонение:** у апстрима импорт выполняется до `startActivity` и extra кладётся в тот же intent
+  (`MainActivity` там получает его в `onNewIntent` с тем же смыслом). У нас порядок обратный (Main
+  открывается сразу), поэтому extra отправляется вторым `startActivity` по завершении импорта.
+
+### 13.7. Тесты
+
+| Файл | SHA | Что проверяет | Тестов |
+|---|---|---|---|
+| `test/.../handler/SubscriptionIndexTest.kt` | `fe8f0315` | импорт без подписки не трогает группу по умолчанию и выбранный профиль; обновление подписки по-прежнему заменяет свои | +2 |
+| `test/.../fmt/V2rayNFmtTest.kt` | `ecfc3891` | неподдерживаемый `ConfigType` пропускается по одной записи; записи без `IndexId` все сохраняются; дубль `IndexId` — первая побеждает | +3 |
+| `test/.../fmt/V2rayNFmtTest.kt` | `b6f19bbc` | импортированный профиль получает `subscriptionId` подписки-импортёра | +1 |
+
+`SubscriptionInfoParserTest` (9 тестов, партия 1) уже покрывал парсер; новых тестов на связку
+«заголовки → `SubscriptionItem.usageInfo`» нет — путь сетевой (`OkHttp`), проверяется на устройстве
+(`online_sub` + локальная подписка, §8 отчёта 88).
+
+### 13.8. Числа (из артефактов)
+
+- **UNIT** `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` = **140 наборов / 860 тестов /
+  0 failures / 0 errors / 1 skipped** (BUILD SUCCESSFUL; было 140/854/0/0/1, **+6 тестов**).
+- **Линт** `:app:lintFdroidDebug` = BUILD SUCCESSFUL 3m:
+  `app/build/reports/lint-results-fdroidDebug.txt` — **0 errors / 287 warnings / 2 hints** (порог 287
+  соблюдён, новых предупреждений по нашим правкам нет).
+- **APK** `:app:assembleFdroidDebug :app:assembleTvDebug` = **BUILD SUCCESSFUL** (1m36s), версия `2.4.9`:
+  `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` **34 733 392 Б** (vc `5_076_900`, 06:30:58),
+  `v2rayNG_2.4.9_arm64-v8a.apk` (tv) **34 733 211 Б** (vc `4_000_769`, 06:31:53); оба по 638 записей,
+  сумма сжатых записей 33 143 276 / 33 143 248 Б, разница fdroid↔tv 181 Б (как в партии 6 — 200 Б).
+  К партии 6 (+~523 КБ к обоим APK) — известный паддинг упаковки под выравнивание
+  (в партии 5 он уже наблюдался: +522 040 Б перед `resources.arsc`), к коду партии отношения не имеет.
+- **Грепы 7 запретов clean-core** по **260** добавленным строкам diff (`POLICYGROUP|policyGroup`,
+  `res/layout`, `Binding`, `BaseActivity`, `V2RayVpnService`, `V2rayConfigManager`, `V2RayServiceManager`,
+  `DIAG`, `VpnService.protect()`, `println(`) = **0**.
+- **Обвязка** `python -m unittest discover -s scripts/ui -p "test_app_ui.py"` = **103 OK** (10.2s),
+  скрипты обвязки не тронуты.
+
+### 13.9. Отклонения и решения
+
+1. **Точка подключения парсера — `AngSubscriptionUpdater.updateConfigViaSub`**, а не `AngConfigManager`
+   (как у апстрима): наш путь обновления подписки целиком живёт в `AngSubscriptionUpdater`
+   (`fetchRawContentWithCascade` → фолбэк `HttpUtil` → `parseConfigViaSub`).
+2. **Захват заголовков в двух местах**: апстримный `HttpUtil.getUrlContentWithUserAgent(onResponseHeaders)`
+   плюс проброс `onResponseHeaders` через наш мимикрия-каскад `SmartSubFetcher.fetchRawContentWithCascade`
+   (иначе на штатном пути заголовки не доходили бы: `HttpUtil` — только фолбэк).
+3. **`usageInfo` не обнуляется обновлением через ноду** (`usageInfoHeadersSeen`) — см. §13.1.
+4. **Тестовая инфраструктура `SubscriptionIndexTest`** переведена на `MockMakers.SUBCLASS` для
+   MMKV-моков (нужно для `withProfileIndexLock`); ассерты про `PROFILE_FULL_CONFIG`/`SELECTED_SERVER`
+   адаптированы под наш `saveServerProfiles` (§13.2).
+5. **`V2rayNFmtTest`** — без `mockStatic(Base64)`: наш декодер работает на `java.util.Base64`.
+
+### 13.10. Риски
+
+- **Подписки — ядро продукта (SP-1/F4).** Изменения минимальны и точечны: `append || subid.isBlank()`
+  (только импорт без подписки), пропуск непредставимых записей `v2rayn://`, `subscriptionId` у
+  импортированных профилей, запись `usageInfo`. Порядок уровней каскада, ЧС цикла, мимикрия-заголовки и
+  телеметрия `SubParseTelemetry` не менялись.
+- **`fe8f0315` меняет поведение импорта ссылки/QR в группу по умолчанию**: раньше профили группы
+  по умолчанию заменялись новым импортом, теперь добавляются в начало списка. Это и есть цель фикса, но
+  на устройстве стоит проверить, что вручную добавленные профили не «съедаются» импортом (этап 3).
+- **`UrlSchemeActivity` + `NonCancellable`**: тост и запрос обновления теперь выполняются после
+  `finish()` экрана; второй `startActivity(MainActivity)` — идемпотентный `onNewIntent` в singleTask-экране,
+  но проверить на устройстве (холодный старт из ссылки и импорт при уже открытом приложении).
+- **`usageInfo` в `GroupMapItem`** пока никем не читается (мёртвое поле до партии C) — риск только в
+  размере JSON, который не сериализуется (GroupMapItem в MMKV не пишется).
+- **Заголовки панели только с прямого уровня**: при обновлении через пул/эфемерный пул `usageInfo`
+  остаётся от прошлого прямого обновления (может быть устаревшим). Для партии C это значит, что инфо-бокс
+  может показывать данные прошлого успешного прямого обновления — учитывать при верстке (например,
+  показывать `lastUpdated` рядом).
+
+### 13.11. Что переносится дальше
+
+- **T12-8 партия B:** `10a9843d` (расширенные опции обновления) + `a947749b` (кнопка обновления у
+  подписки) + `30431ec2` (общий диалог обновления) + `4d4cb71a`/`4395e2d1`/`bb59a71c`/`15811812`
+  (обновление в `MainViewModel`/`SubscriptionUpdateService`, обновление табов, кэш профилей) +
+  `1d28f586` (свитчи чистки/сортировки после теста); опционально `eed5e2d7` (автоскролл после
+  сортировки), `eedb287c` (редизайн табов групп — только если меняем наш `MainGroupTab`), `4ea9bd95`
+  (диалог выбора в `SubEditActivity`).
+- **T12-8 партия C:** `b8d13bf5`/`f94e9978`/`591cc251`/`6e9dfe2a` — инфо-бокс (трафик/срок/поддержка)
+  в нашей Compose-карточке группы и в `SubSettingActivity`, используя уже готовые
+  `SubscriptionItem.usageInfo`/`GroupMapItem.usageInfo`; вернуть иконки `ic_refresh_24dp` и
+  `ic_stopwatch_24dp` (откачены в партии 1, отчёт 89 §2.3/D3).
+- Дальше по плану: **T12-9** (правила/DNS сверх U1, `6e3945ec`) → **T12-10** (Base64 `acd876d0`/`c5d9141f`,
+  Language; geo-ассеты — осознанный пропуск) → **T12-11** (`hev-socks5-tunnel` 2.18.0 → 2.21.0).
+- Не взято из темы «парсинг подписки» (свип §3.2): `141059d9`, `b6ef9be4`, `eb148230` — запреты
+  clean-core (`policyGroup`, proxy-chain), `904c9ace`/`35976757` — не входили в партию A (кандидаты в B).
+
+### 13.12. Состояние для следующего агента
+
+- Изменения партии 7 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `1eb5f750`): `M` — `AppConfig.kt`, `dto/GroupMapItem.kt`, `dto/V2rayNShareItem.kt`,
+  `dto/entities/SubscriptionItem.kt`, `fmt/V2rayNFmt.kt`, `handler/AngConfigBatchImporter.kt`,
+  `handler/AngSubscriptionUpdater.kt`, `smartpool/SmartSubFetcher.kt`, `smartpool/SubUpdateCycle.kt`,
+  `ui/UrlSchemeActivity.kt`, `ui/main/MainActivity.kt`, `ui/main/MainViewModel.kt`, `util/HttpUtil.kt`,
+  `test/.../fmt/V2rayNFmtTest.kt`, `test/.../handler/SubscriptionIndexTest.kt`; новых файлов нет; плюс
+  этот отчёт и `docs/state/t12.md`. Коммит и push — оркестратор.
+- Числа на этом состоянии: UNIT **140/860/0/0/1**; линт — §13.8; APK — §13.8; `test_app_ui.py` — §13.8;
+  грепы запретов 0 (**260** добавленных строк).
+- Тулчейн/версия приложения (`769` / `2.4.9`) не менялись; устройство `ca8fcf7` не трогалось; на
+  устройстве партия **не проверялась** (этап 3, отчёт 90).

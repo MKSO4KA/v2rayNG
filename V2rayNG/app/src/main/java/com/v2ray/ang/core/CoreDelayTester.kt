@@ -44,7 +44,7 @@ object CoreDelayTester {
                 if (time == -1L) errorStr = "SmartPool dispatcher unreachable"
             } else {
                 try {
-                    time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
+                    time = coreController.measureDelay(SettingsManager.getDelayTestUrl(), SettingsManager.getRealPingTimeout())
                 } catch (e: Exception) {
                     LogUtil.w(AppConfig.TAG, "Native measureDelay failed, attempting fallback to local proxy", e)
                     time = measureViaSmartPoolDispatcher(SettingsManager.getDelayTestUrl())
@@ -53,7 +53,7 @@ object CoreDelayTester {
                 if (time == -1L) {
                     ensureActive()
                     try {
-                        time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
+                        time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true), SettingsManager.getRealPingTimeout())
                     } catch (e: Exception) {
                         LogUtil.w(AppConfig.TAG, "Native measureDelay secondary failed, fallback to local proxy", e)
                         time = measureViaSmartPoolDispatcher(SettingsManager.getDelayTestUrl(true))

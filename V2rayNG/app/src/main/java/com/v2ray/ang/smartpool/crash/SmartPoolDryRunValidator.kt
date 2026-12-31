@@ -69,7 +69,8 @@ object SmartPoolDryRunValidator {
 
     private fun testOutboundsSyntax(configJson: String): String? {
         return try {
-            Libv2ray.measureOutboundDelay(configJson, "https://www.gstatic.com/generate_204")
+            // 0 = core default probe timeout (12 s): the syntax check must not depend on the user setting.
+            Libv2ray.measureOutboundDelay(configJson, "https://www.gstatic.com/generate_204", 0)
             null
         } catch (e: Exception) {
             e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName

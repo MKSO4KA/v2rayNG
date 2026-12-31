@@ -115,6 +115,16 @@ object SettingsManager {
         return value.coerceIn(1, 128)
     }
 
+    /**
+     * Get real ping timeout in seconds.
+     *
+     * @return The timeout in seconds (0 means default in core).
+     */
+    fun getRealPingTimeout(): Long {
+        val value = MmkvManager.decodeSettingsString(AppConfig.PREF_REAL_PING_TIMEOUT)?.toLongOrNull() ?: 0L
+        return value.coerceAtLeast(0L)
+    }
+
     fun getCurrentVpnInterfaceAddressConfig(): VpnInterfaceAddressConfig {
         val selectedIndex = MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX, "0")?.toInt()
         return VpnInterfaceAddressConfig.getConfigByIndex(selectedIndex ?: 0)

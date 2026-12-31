@@ -51,6 +51,7 @@ fun AdvancedSettingsGroup(expanded: Boolean, onExpandedChange: (Boolean) -> Unit
     if (!expanded) return
     var isBooted by rememberMmkvBool(AppConfig.PREF_IS_BOOTED, false)
     var delayTestUrl by rememberMmkvString(AppConfig.PREF_DELAY_TEST_URL, "")
+    var realPingTimeout by rememberMmkvString(AppConfig.PREF_REAL_PING_TIMEOUT, "0")
     var autoRemoveInvalidAfterTest by rememberMmkvBool(AppConfig.PREF_AUTO_REMOVE_INVALID_AFTER_TEST, false)
     var autoSortAfterTest by rememberMmkvBool(AppConfig.PREF_AUTO_SORT_AFTER_TEST, false)
 
@@ -59,6 +60,7 @@ fun AdvancedSettingsGroup(expanded: Boolean, onExpandedChange: (Boolean) -> Unit
         SettingsMenuItem(stringResource(R.string.title_system_vpn_settings), subtitle = stringResource(R.string.summary_system_vpn_settings), onClick = onSystemVpnSettingsClicked)
     }
     SettingsEditItem(stringResource(R.string.title_pref_delay_test_url), value = delayTestUrl, onValueChanged = { delayTestUrl = it })
+    SettingsEditItem(stringResource(R.string.title_pref_real_ping_timeout), value = realPingTimeout, keyboardNumber = true, onValueChanged = { realPingTimeout = it })
     // Post-test cleanup and sorting switches (upstream `1d28f586`): the update dialog of a
     // subscription carries them too, these keep them reachable from the settings screen.
     SettingsSwitchItem(stringResource(R.string.title_pref_auto_remove_invalid_after_test), stringResource(R.string.summary_pref_auto_remove_invalid_after_test), checked = autoRemoveInvalidAfterTest, onCheckedChange = { autoRemoveInvalidAfterTest = it })

@@ -25,7 +25,10 @@ data class SmartNodeState(
     var lastFailMs: Long = 0,
     var lastFailAt: Long = 0,
     var lastSocksRep: Int? = null,
-    var lastProbeError: String? = null
+    var lastProbeError: String? = null,
+    // T15-1: удержанная «старая» нода (её нет в текущем ответе подписки, но она живая и проверенная).
+    // Такие ноды вытесняются первыми при следующем обновлении состава.
+    var isStale: Boolean = false
 ) {
     fun markProbe(rtt: Long) {
         applyProbe(
@@ -265,13 +268,13 @@ class SmartPoolBalancer(
         }
 
         val existingByHash = nodes.associateBy { it.hash }.toMutableMap()
-        val usedPorts = nodes.map { it.localPort }.toMutableSet()
-        val allValidPorts = (SmartPoolConstants.BASE_POOL_PORT until (SmartPoolConstants.BASE_POOL_PORT + maxPortLimit)).toSet()
-        val freePorts = (allValidPorts - usedPorts).toMutableList()
 
+        // T15-1: итоговый список — совпавшие по hash (в порядке подписки), затем новые (в порядке
+        // подписки), затем удержанные старые (только если остался запас до лимита). Состояние
+        // переносится по hash, а порты назначаются позиционно по итоговому списку ниже.
         val updatedNodes = mutableListOf<SmartNodeState>()
+        val addedNodes = mutableListOf<SmartNodeState>()
         var matchedCount = 0
-        var addedCount = 0
 
         for (profile in allowedUnique) {
             val h = SmartNodeHasher.computeNodeHash(profile)
@@ -280,56 +283,60 @@ class SmartPoolBalancer(
                 existing.profile = profile
                 existing.failCount = 0
                 existing.cooldownUntil = 0
+                existing.isStale = false
                 updatedNodes.add(existing)
                 matchedCount++
             } else {
-                val port = if (freePorts.isNotEmpty()) freePorts.removeAt(0) else {
-                    val evicted = nodes.minByOrNull { it.healthScore() }
-                    evicted?.localPort ?: (SmartPoolConstants.BASE_POOL_PORT + updatedNodes.size)
-                }
-                updatedNodes.add(SmartNodeState(profile = profile, localPort = port, hash = h))
-                addedCount++
-
-                // Подробный лог нового узла с безопасным маскированием токенов
-                val maskedAuth = (profile.password ?: profile.username)?.let {
-                    if (it.length > 8) "${it.take(4)}...${it.takeLast(4)}" else "***"
-                } ?: "none"
-                val transportInfo = buildString {
-                    append(profile.network ?: "tcp")
-                    if (!profile.security.isNullOrBlank()) append("/${profile.security}")
-                    if (!profile.sni.isNullOrBlank()) append(", sni=${profile.sni}")
-                    if (!profile.path.isNullOrBlank()) append(", path=${profile.path}")
-                    if (!profile.flow.isNullOrBlank()) append(", flow=${profile.flow}")
-                }
-                LogUtil.i(
-                    SmartPoolConstants.TAG,
-                    "➕ [Новый узел] '${profile.remarks}' (${profile.server}:${profile.serverPort}, ${profile.configType.name.lowercase()}, port=$port, auth=$maskedAuth, $transportInfo)"
-                )
+                val fresh = SmartNodeState(profile = profile, localPort = SmartPoolConstants.BASE_POOL_PORT, hash = h)
+                updatedNodes.add(fresh)
+                addedNodes.add(fresh)
             }
         }
+        val addedCount = addedNodes.size
 
-        // Стакание: ноды, отсутствующие в текущем ответе подписки, сохраняются в пуле, если у них меньше 24 ошибок подряд
-        var retainedCount = 0
-        var prunedDeadCount = 0
+        // Удержание «старых» нод (их нет в ответе подписки): только живые и проверенные, не больше
+        // остатка лимита. Вытесняются первыми: сначала уже помеченные isStale, затем с худшим healthScore().
+        val room = (maxPortLimit - updatedNodes.size).coerceAtLeast(0)
         val now = System.currentTimeMillis()
-        for ((_, remainingNode) in existingByHash) {
-            if (!remainingNode.isDead(now) && updatedNodes.size < maxPortLimit) {
-                updatedNodes.add(remainingNode)
+        val evictionOrder = existingByHash.values.sortedWith(
+            compareByDescending<SmartNodeState> { it.isStale }.thenBy { it.healthScore() }
+        )
+        var retainedCount = 0
+        var evictedOldCount = 0
+        var evictedHealthCount = 0
+        for (candidate in evictionOrder) {
+            val keepable = !candidate.isDead(now) && candidate.isAvailable() &&
+                candidate.latencyMs > 0 && candidate.lastProbeOk
+            if (keepable && retainedCount < room) {
+                candidate.isStale = true
+                updatedNodes.add(candidate)
                 retainedCount++
+            } else if (keepable) {
+                // Живая, но места в лимите не осталось — вытеснена как «старая».
+                evictedOldCount++
             } else {
-                prunedDeadCount++
+                // Мёртвая (failCount >= MAX_CONSECUTIVE_FAILS), в кулдауне или ни разу не ответившая.
+                evictedHealthCount++
             }
         }
+        val prunedDeadCount = evictedOldCount + evictedHealthCount
 
         nodes.clear()
         nodes.addAll(updatedNodes)
+        // Позиционные порты: BASE_POOL_PORT + индекс по итоговому списку — так же, как в конструкторе
+        // и в SmartPoolConfigBuilder.buildMultiInboundConfig. Дублей портов больше не возникает.
+        nodes.forEachIndexed { i, node -> node.localPort = SmartPoolConstants.BASE_POOL_PORT + i }
+
+        addedNodes.forEach { logNewNode(it) }
+
         val survivingLeader = nodes.firstOrNull { it.hash == activeLeader?.hash }
+        // Стендби, вытесненные из пула, не могут стать лидером: их порт уже принадлежит другой ноде.
+        val survivingStandby = standbys.firstOrNull { sb -> sb.isAvailable() && nodes.any { it.hash == sb.hash } }
         activeLeader = when {
             survivingLeader != null && survivingLeader.isAvailable() -> survivingLeader
-            standbys.isNotEmpty() && standbys.first().isAvailable() -> {
-                val candidate = standbys.removeAt(0)
-                candidate.failCount = 0
-                candidate
+            survivingStandby != null -> {
+                survivingStandby.failCount = 0
+                survivingStandby
             }
             else -> nodes.firstOrNull { it.latencyMs > 0 && it.isAvailable() } ?: nodes.firstOrNull { it.isAvailable() }
         }
@@ -339,11 +346,32 @@ class SmartPoolBalancer(
             .toMutableList()
 
         val leaderName = activeLeader?.profile?.remarks ?: "нет"
+        val distinctPorts = nodes.map { it.localPort }.distinct().size
+        val staleCount = nodes.count { it.isStale }
         LogUtil.i(
             SmartPoolConstants.TAG,
-            "🔍 [Сверка нод] В пуле: ${nodes.size} нод (совпало: $matchedCount, новых: $addedCount, удержано живых: $retainedCount, удалено мертвых: $prunedDeadCount). Лидер: '$leaderName'"
+            "🔍 [Сверка нод] В пуле: ${nodes.size} нод (совпало: $matchedCount, новых: $addedCount, удержано живых: $retainedCount, удалено мертвых: $prunedDeadCount, вытеснено: $prunedDeadCount (старых: $evictedOldCount, по health: $evictedHealthCount), уникальных портов: $distinctPorts, stale: $staleCount). Лидер: '$leaderName'"
         )
         true
+    }
+
+    /** Подробный лог нового узла с безопасным маскированием токенов (порт — уже итоговый, позиционный). */
+    private fun logNewNode(node: SmartNodeState) {
+        val profile = node.profile
+        val maskedAuth = (profile.password ?: profile.username)?.let {
+            if (it.length > 8) "${it.take(4)}...${it.takeLast(4)}" else "***"
+        } ?: "none"
+        val transportInfo = buildString {
+            append(profile.network ?: "tcp")
+            if (!profile.security.isNullOrBlank()) append("/${profile.security}")
+            if (!profile.sni.isNullOrBlank()) append(", sni=${profile.sni}")
+            if (!profile.path.isNullOrBlank()) append(", path=${profile.path}")
+            if (!profile.flow.isNullOrBlank()) append(", flow=${profile.flow}")
+        }
+        LogUtil.i(
+            SmartPoolConstants.TAG,
+            "➕ [Новый узел] '${profile.remarks}' (${profile.server}:${profile.serverPort}, ${profile.configType.name.lowercase()}, port=${node.localPort}, auth=$maskedAuth, $transportInfo)"
+        )
     }
 
     fun listAll(): List<SmartNodeState> = synchronized(lock) { nodes.toList() }

@@ -107,14 +107,20 @@ class SmartColdQueueTest {
     fun testNodesStackAcrossSubscriptionUpdates() {
         val initial = listOf(createProfile(1), createProfile(2))
         val balancer = SmartPoolBalancer(initial)
+        // T15-1 (отчёт 95): стакаются только живые и проверенные ноды (isAvailable && latencyMs > 0 && lastProbeOk).
+        balancer.listAll().forEach {
+            it.latencyMs = 80L
+            it.lastProbeOk = true
+        }
 
         // Провайдер вернул только ноду 2 и новую ноду 3 (нода 1 отсутствует во временном ответе)
         val nextBatch = listOf(createProfile(2), createProfile(3))
         balancer.differentialUpdate(nextBatch)
 
         val currentPorts = balancer.listAll().map { it.profile.remarks }
-        assertTrue(currentPorts.contains("node-1"), "Нода 1 должна стакаться и оставаться в пуле по TTL")
+        assertTrue(currentPorts.contains("node-1"), "Нода 1 должна стакаться и оставаться в пуле по TTL (isStale)")
         assertTrue(currentPorts.contains("node-2"), "Нода 2 сохраняется")
         assertTrue(currentPorts.contains("node-3"), "Нода 3 добавляется")
+        assertTrue(balancer.listAll().first { it.profile.remarks == "node-1" }.isStale, "Удержанная нода помечается isStale")
     }
 }

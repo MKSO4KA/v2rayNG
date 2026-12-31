@@ -82,7 +82,10 @@ class CoreConfigProcessRuleTest {
 
         assertNull(CoreConfigDnsBuilder.routingRegionFromRulesets(listOf(appScopedIp, appScopedDomain)))
 
-        val global = listOf(RulesBean(ip = listOf("geoip:cn")), RulesBean(domain = listOf("geosite:cn")))
+        val global = listOf(
+            RulesBean(ip = listOf("geoip:cn"), outboundTag = AppConfig.TAG_DIRECT),
+            RulesBean(domain = listOf("geosite:cn"), outboundTag = AppConfig.TAG_DIRECT)
+        )
         assertEquals("cn", CoreConfigDnsBuilder.routingRegionFromRulesets(listOf(appScopedIp) + global))
         assertEquals("cn", CoreConfigContextBuilder.calculateRoutingRegionForDns(global))
     }

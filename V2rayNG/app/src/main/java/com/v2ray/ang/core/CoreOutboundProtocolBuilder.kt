@@ -103,14 +103,16 @@ object CoreOutboundProtocolBuilder {
 
     fun toOutboundWireguard(profileItem: ProfileItem): OutboundBean? {
         val bean = CoreOutboundBuilder.createInitOutbound(EConfigType.WIREGUARD)
-        val rawAddresses = profileItem.localAddress?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null } ?: listOf(AppConfig.WIREGUARD_LOCAL_ADDRESS_V4)
+        val rawAddresses = profileItem.localAddress?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null }
+            ?: listOf(AppConfig.WIREGUARD_LOCAL_ADDRESS_V4, AppConfig.WIREGUARD_LOCAL_ADDRESS_V6)
         val addresses = if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) rawAddresses else rawAddresses.filter { !it.contains(":") }.ifEmpty { listOf(AppConfig.WIREGUARD_LOCAL_ADDRESS_V4) }
         // WIREGUARD_LOCAL_REMOTE_DNS is one comma-separated string: the core splits it element by
         // element, so a single element holding all addresses makes it panic on start.
         val defaultDns = AppConfig.WIREGUARD_LOCAL_REMOTE_DNS.split(",").map { it.trim() }
         val rawDNS = profileItem.remoteDNS?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null }
             ?: defaultDns
-        val remotes = if (rawDNS.size == 1 && rawDNS[0] == "local") rawDNS else if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) rawDNS else rawDNS.filter { !it.contains(":") }.ifEmpty { defaultDns.filter { !it.contains(":") } }
+        // Upstream ffc96144: the new core resolves "local" itself, so only the IPv6 filter stays here.
+        val remotes = if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) rawDNS else rawDNS.filter { !it.contains(":") }.ifEmpty { defaultDns.filter { !it.contains(":") } }
 
         bean?.settings?.let { wireguard ->
             wireguard.secretKey = profileItem.secretKey

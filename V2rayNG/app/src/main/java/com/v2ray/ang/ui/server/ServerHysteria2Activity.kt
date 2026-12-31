@@ -3,10 +3,12 @@ package com.v2ray.ang.ui.server
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
+import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
 import com.v2ray.ang.ui.compose.SettingsSwitchItem
 
@@ -52,11 +54,49 @@ class ServerHysteria2Activity : BaseServerActivity() {
             onValueChange = { state.password = it },
             isError = state.isPasswordError
         )
-        FormTextField(
-            stringResource(R.string.server_obfs_password),
-            state.obfsPassword,
-            { state.obfsPassword = it }
+        val obfsOptions = listOf("none", "salamander", "gecko")
+        val selectedObfs = when {
+            state.obfs.equals("none", ignoreCase = true) -> "none"
+            state.obfs.equals("gecko", ignoreCase = true) -> "gecko"
+            state.minPacketSize.isNotBlank() || state.maxPacketSize.isNotBlank() -> "gecko"
+            state.obfs.equals("salamander", ignoreCase = true) || state.obfsPassword.isNotBlank() -> "salamander"
+            else -> "none"
+        }
+        FormDropdownField(
+            label = stringResource(R.string.server_obfs_type),
+            value = selectedObfs,
+            options = obfsOptions,
+            onValueChange = {
+                state.obfs = if (it == "none") "" else it
+                if (it == "none") state.obfsPassword = ""
+                // Upstream 278d6ec7: gecko packet sizes are dropped when the obfuscation changes.
+                if (it != "gecko") {
+                    state.minPacketSize = ""
+                    state.maxPacketSize = ""
+                }
+            }
         )
+        if (selectedObfs != "none") {
+            FormTextField(
+                stringResource(R.string.server_obfs_password),
+                state.obfsPassword,
+                { state.obfsPassword = it }
+            )
+            if (selectedObfs == "gecko") {
+                FormTextField(
+                    stringResource(R.string.server_lab_min_packet_size),
+                    state.minPacketSize,
+                    { state.minPacketSize = it },
+                    keyboardType = KeyboardType.Number
+                )
+                FormTextField(
+                    stringResource(R.string.server_lab_max_packet_size),
+                    state.maxPacketSize,
+                    { state.maxPacketSize = it },
+                    keyboardType = KeyboardType.Number
+                )
+            }
+        }
         FormTextField(
             stringResource(R.string.server_lab_port_hop),
             state.portHopping,

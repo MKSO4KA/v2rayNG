@@ -25,13 +25,14 @@ class CoreConfigDnsRegionTest {
 
     @Test
     fun regionComesFromTheGeoipGeositePairOfTheLastRulesets() {
+        val direct = AppConfig.TAG_DIRECT
         assertEquals(
             "cn",
             CoreConfigDnsBuilder.routingRegionFromRulesets(
                 listOf(
-                    RulesBean(ip = listOf("geoip:us")),
-                    RulesBean(ip = listOf("geoip:cn")),
-                    RulesBean(domain = listOf("geosite:cn"))
+                    RulesBean(ip = listOf("geoip:us"), outboundTag = direct),
+                    RulesBean(ip = listOf("geoip:cn"), outboundTag = direct),
+                    RulesBean(domain = listOf("geosite:cn"), outboundTag = direct)
                 )
             )
         )
@@ -39,15 +40,40 @@ class CoreConfigDnsRegionTest {
         assertNull(CoreConfigDnsBuilder.routingRegionFromRulesets(null))
         assertNull(
             CoreConfigDnsBuilder.routingRegionFromRulesets(
-                listOf(RulesBean(ip = listOf("geoip:cn")), RulesBean(domain = listOf("geosite:ru")))
+                listOf(
+                    RulesBean(ip = listOf("geoip:cn"), outboundTag = direct),
+                    RulesBean(domain = listOf("geosite:ru"), outboundTag = direct)
+                )
             ),
             "regions of the pair must match"
         )
         assertNull(
             CoreConfigDnsBuilder.routingRegionFromRulesets(
-                listOf(RulesBean(ip = listOf("geoip:cn", "geoip:ru")), RulesBean(domain = listOf("geosite:cn")))
+                listOf(
+                    RulesBean(ip = listOf("geoip:cn", "geoip:ru"), outboundTag = direct),
+                    RulesBean(domain = listOf("geosite:cn"), outboundTag = direct)
+                )
             ),
             "a ruleset with more than one entry is not a region pair"
+        )
+        // Upstream 8b4e966a: only a `direct` pair names the region of the shared DNS policy.
+        assertNull(
+            CoreConfigDnsBuilder.routingRegionFromRulesets(
+                listOf(
+                    RulesBean(ip = listOf("geoip:cn"), outboundTag = AppConfig.TAG_PROXY),
+                    RulesBean(domain = listOf("geosite:cn"), outboundTag = direct)
+                )
+            ),
+            "a proxy-routed pair does not select the DNS region"
+        )
+        assertNull(
+            CoreConfigDnsBuilder.routingRegionFromRulesets(
+                listOf(
+                    RulesBean(ip = listOf("geoip:cn"), outboundTag = direct),
+                    RulesBean(domain = listOf("geosite:cn"), outboundTag = AppConfig.TAG_PROXY)
+                )
+            ),
+            "the geosite rule must be direct too"
         )
     }
 

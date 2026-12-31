@@ -61,7 +61,9 @@ data class V2rayConfig(
         var protocol: String,
         var settings: OutSettingsBean? = null,
         var streamSettings: StreamSettingsBean? = null,
-        val sendThrough: String? = null
+        val sendThrough: String? = null,
+        /* Upstream ffc96144: new core option replaces the per-outbound domainStrategy. */
+        var targetStrategy: String? = null
     ) {
         typealias StreamSettingsBean = com.v2ray.ang.dto.StreamSettingsBean
 
@@ -85,7 +87,6 @@ data class V2rayConfig(
             var reserved: List<Int>? = null,
             var mtu: Int? = null,
             var remoteDNS: List<String>? = null,
-            var domainStrategy: String? = null,
             /* Upstream 679d634b: mux moved from outbound.mux to settings.multiplex. */
             var multiplex: MuxBean? = null,
             /* Freedom: upstream b925a50a — `block` is a freedom outbound with a blocking firewall. */

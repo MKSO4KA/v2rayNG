@@ -113,7 +113,7 @@
     <string name="server_lab_reserved">Reserved (необязательно, через запятую)</string>
     <string name="server_lab_local_address">Локальный адрес (необязательно, IPv4/IPv6 через запятую)</string>
     <string name="server_lab_local_mtu">MTU (необязательно, по умолчанию 1420)</string>
-    <string name="server_lab_remote_dns">remoteDNS (необязательно, IPv4/IPv6-адреса через запятую, либо "local" для использования локального DNS)</string>
+    <string name="server_lab_remote_dns">remoteDNS (необязательно, IPv4/IPv6-адреса через запятую)</string>
     <string name="server_lab_kcp_mtu">mKCP MTU (необязательно, по умолчанию 1350)</string>
     <string name="server_lab_kcp_tti">mKCP TTI (необязательно, по умолчанию 50 мс)</string>
     <string name="toast_success">Успешно</string>
@@ -134,6 +134,9 @@
     <string name="server_lab_request_host6">Узел (SNI) (необязательно)</string>
     <string name="toast_action_not_allowed">Это действие запрещено</string>
     <string name="server_obfs_password">Пароль obfs</string>
+    <string name="server_obfs_type">Тип обфускации</string>
+    <string name="server_lab_min_packet_size">Мин. размер пакета (необязательно, по умолчанию 512)</string>
+    <string name="server_lab_max_packet_size">Макс. размер пакета (необязательно, по умолчанию 1200)</string>
     <string name="server_lab_port_hop">Смена портов (переопределяет порт)</string>
     <string name="server_lab_port_hop_interval">Интервал смены портов (сек.)</string>
     <string name="server_lab_bandwidth_down">Входящая пропускная способность (допускаются: k/m/g/t)</string>
@@ -222,6 +225,8 @@
 
     <string name="title_pref_dns_validate_region">Проверять регион DNS</string>
     <string name="summary_pref_dns_validate_region">Проверять регион ответов локального DNS и при несовпадении переключаться на удалённый DNS.</string>
+
+    <string name="title_pref_hysteria_port_hopping_interval">Интервал Port Hopping (секунды или min-max)</string>
 
     <string name="title_dns_parallel_query">Параллельные DNS-запросы</string>
     <string name="summary_dns_parallel_query">Опрашивать несколько DNS-серверов параллельно и брать самый быстрый ответ.</string>

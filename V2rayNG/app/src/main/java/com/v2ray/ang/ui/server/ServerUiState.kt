@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.server
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_MUX_MAX_INNER_CONNS
@@ -13,6 +14,7 @@ import com.v2ray.ang.AppConfig.MASQUE_LOCAL_ADDRESS_V6
 import com.v2ray.ang.AppConfig.MASQUE_LOCAL_REMOTE_DNS
 import com.v2ray.ang.AppConfig.REALITY
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_ADDRESS_V4
+import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_ADDRESS_V6
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_MTU
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_REMOTE_DNS
 import com.v2ray.ang.AppConfig.XDRIVE_SERVICE_GOOGLE_DRIVE
@@ -42,10 +44,13 @@ class ServerUiState(
     publicKey: String = "",
     preSharedKey: String = "",
     reserved: String = "0,0,0",
-    localAddress: String = if (configType == EConfigType.MASQUE) "$MASQUE_LOCAL_ADDRESS_V4,$MASQUE_LOCAL_ADDRESS_V6" else WIREGUARD_LOCAL_ADDRESS_V4,
+    localAddress: String = if (configType == EConfigType.MASQUE) "$MASQUE_LOCAL_ADDRESS_V4,$MASQUE_LOCAL_ADDRESS_V6" else "$WIREGUARD_LOCAL_ADDRESS_V4,$WIREGUARD_LOCAL_ADDRESS_V6",
     mtu: String = WIREGUARD_LOCAL_MTU,
     remoteDNS: String = if (configType == EConfigType.MASQUE) MASQUE_LOCAL_REMOTE_DNS else WIREGUARD_LOCAL_REMOTE_DNS,
+    obfs: String = "",
     obfsPassword: String = "",
+    minPacketSize: String = "",
+    maxPacketSize: String = "",
     portHopping: String = "",
     portHoppingInterval: String = "",
     bandwidthDown: String = "",
@@ -104,7 +109,10 @@ class ServerUiState(
     var localAddress by mutableStateOf(localAddress)
     var mtu by mutableStateOf(mtu)
     var remoteDNS by mutableStateOf(remoteDNS)
+    var obfs by mutableStateOf(obfs)
     var obfsPassword by mutableStateOf(obfsPassword)
+    var minPacketSize by mutableStateOf(minPacketSize)
+    var maxPacketSize by mutableStateOf(maxPacketSize)
     var portHopping by mutableStateOf(portHopping)
     var portHoppingInterval by mutableStateOf(portHoppingInterval)
     var bandwidthDown by mutableStateOf(bandwidthDown)
@@ -187,7 +195,10 @@ class ServerUiState(
             localAddress = if (isWireguard || isMasque) localAddress else null,
             mtu = if (isWireguard) mtu.toIntOrNull() else null,
             remoteDNS = if (isWireguard || isMasque) remoteDNS else null,
+            obfs = if (isHysteria2) obfs.nullIfBlank() else null,
             obfsPassword = if (isHysteria2) obfsPassword else null,
+            minPacketSize = if (isHysteria2) minPacketSize.nullIfBlank() else null,
+            maxPacketSize = if (isHysteria2) maxPacketSize.nullIfBlank() else null,
             portHopping = if (isHysteria2) portHopping else null,
             portHoppingInterval = if (isHysteria2) portHoppingInterval else null,
             bandwidthDown = if (isHysteria2) bandwidthDown else null,
@@ -201,7 +212,8 @@ class ServerUiState(
             host = host,
             path = path,
             headers = if (isMasque) headers.nullIfBlank() else null,
-            xhttpExtra = xhttpExtra.nullIfBlank(),
+            // Upstream 9e09f9bd: inactive XHTTP extras stay in the editor only, never in the profile.
+            xhttpExtra = if (network == NetworkType.XHTTP.type) xhttpExtra.nullIfBlank() else null,
             xdriveService = if (isXdrive) xdriveService.ifBlank { XDRIVE_SERVICE_GOOGLE_DRIVE } else null,
             xdriveSecrets = if (isXdrive) xdriveSecrets.nullIfBlank() else null,
             xdriveExtra = if (isXdrive) xdriveExtra.nullIfBlank() else null,
@@ -226,6 +238,17 @@ class ServerUiState(
             verifyPeerCertByName = verifyPeerCertByName,
             pinnedCA256 = pinnedCA256
         )
+    }
+
+    // Upstream 8b3145d4: keep temporarily hidden fields (and unfinished numbers) in the saved draft
+    // without changing what a permanent save writes.
+    private fun draftSnapshot() = toProfileItem(ProfileItem.create(configType)).also { draft ->
+        if (draft.publicKey == null) draft.publicKey = publicKeyReality
+        draft.xhttpExtra = xhttpExtra
+        draft.xdriveService = xdriveService
+        draft.xdriveSecrets = xdriveSecrets
+        draft.xdriveExtra = xdriveExtra
+        draft.browserDialerMode = browserDialerMode
     }
 
     companion object {
@@ -253,10 +276,13 @@ class ServerUiState(
                 publicKey = initialConfig.publicKey ?: "",
                 preSharedKey = initialConfig.preSharedKey ?: "",
                 reserved = initialConfig.reserved ?: "0,0,0",
-                localAddress = initialConfig.localAddress ?: WIREGUARD_LOCAL_ADDRESS_V4,
+                localAddress = initialConfig.localAddress ?: "",
                 mtu = initialConfig.mtu?.toString() ?: WIREGUARD_LOCAL_MTU,
-                remoteDNS = initialConfig.remoteDNS ?: WIREGUARD_LOCAL_REMOTE_DNS,
+                remoteDNS = initialConfig.remoteDNS ?: "",
+                obfs = initialConfig.obfs ?: "",
                 obfsPassword = initialConfig.obfsPassword ?: "",
+                minPacketSize = initialConfig.minPacketSize ?: "",
+                maxPacketSize = initialConfig.maxPacketSize ?: "",
                 portHopping = initialConfig.portHopping ?: "",
                 portHoppingInterval = initialConfig.portHoppingInterval ?: "",
                 bandwidthDown = initialConfig.bandwidthDown ?: "",
@@ -297,11 +323,16 @@ class ServerUiState(
             initialConfig: ProfileItem
         ): ServerUiState = fromProfileItem(initialConfig)
 
-        val Saver: Saver<ServerUiState, String> = Saver(
-            save = { JsonUtil.toJson(it.toProfileItem(ProfileItem.create(it.configType))) },
-            restore = { saved ->
-                JsonUtil.fromJsonSafe(saved, ProfileItem::class.java)?.let {
-                    fromProfileItem(it)
+        // ProfileItem stores mtu/kcpMtu/kcpTti as integers, losing empty or unfinished values.
+        val Saver = listSaver<ServerUiState, String>(
+            save = { listOf(JsonUtil.toJson(it.draftSnapshot()), it.mtu, it.kcpMtu, it.kcpTti) },
+            restore = { (json, mtuText, kcpMtuText, kcpTtiText) ->
+                JsonUtil.fromJsonSafe(json, ProfileItem::class.java)?.let { profile ->
+                    fromProfileItem(profile).apply {
+                        mtu = mtuText
+                        kcpMtu = kcpMtuText
+                        kcpTti = kcpTtiText
+                    }
                 }
             }
         )

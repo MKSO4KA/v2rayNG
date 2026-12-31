@@ -1075,3 +1075,214 @@ C — `4d4cb71a`/`4395e2d1`/`30431ec2`/`bb59a71c`/`15811812` + `1d28f586` + `359
   `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты не трогались.
 - Устройство `ca8fcf7` не тронуто, APK на него не ставились. Профиль `CUSTOM_OUTBOUND` на устройстве
   **не проверялся** (этап 3, отчёт 90).
+
+## Партия 6 (T12-7 ядро/форматы)
+
+Ветка `clean-core-upstream-20261230` @ `87c8cb4f`; изменения — **в рабочем дереве, не закоммичены**.
+Тулчейн, версия (`769` / `2.4.9`), `scripts/ui/**`, `AndroidLibXrayLite/**`, `hev-socks5-tunnel/**`,
+`.gitignore`, geo-ассеты (правило владельца, `docs/state/t12.md`) — не трогались; устройство `ca8fcf7`
+не трогалось.
+
+### 12.1. По каждому SHA T12-7
+
+| SHA | Что это | Взято | Файлы в нашем дереве |
+|---|---|---|---|
+| `37f3b516` | тесты форматов (8 файлов) | 5 из 8 (`CustomFmtTest`, `CustomOutboundFmtTest`, `MasqueFmtTest` взяты в партиях 4–5) | `test/.../fmt/{Socks,Trojan,Vless,Vmess,Wireguard}FmtTest.kt` (новые) |
+| `9ec203cb` | сброс несовместимых TCP/KCP-заголовков при смене транспорта | да | `ui/server/ServerCommonFields.kt` |
+| `9e09f9bd` | неактивный XHTTP extra не пишется в профиль | да | `ui/server/ServerUiState.kt` |
+| `8b3145d4` | незавершённые значения полей переживают восстановление редактора | да | `ui/server/ServerUiState.kt` |
+| `278d6ec7` | сброс gecko-размеров пакетов при смене обфускации Hysteria2 | да (с добором UI-части: переключателя обфускации в нашем дереве не было) | `ui/server/ServerHysteria2Activity.kt`, `ui/server/ServerUiState.kt`, строки ×2 |
+| `fc926f52` | подсказка у `remoteDNS` WireGuard | да | `ui/server/ServerWireguardActivity.kt`, `fmt/WireguardFmt.kt` |
+| `e75dd93e` | подсказка у локального адреса WireGuard + IPv6-endpoint | да | `ui/server/ServerWireguardActivity.kt`, `ui/server/ServerUiState.kt`, `fmt/WireguardFmt.kt`, `core/CoreOutboundProtocolBuilder.kt` |
+| `ffc96144` | WireGuard-фичи нового ядра (`targetStrategy`, без `domainStrategy`, без «local») | да | `dto/V2rayConfig.kt`, `core/CoreOutboundProtocolBuilder.kt`, `res/values*/strings.xml` |
+| `3a2af091` | глобальный интервал port hopping | да | `AppConfig.kt`, `handler/SettingsMigrationHelper.kt`, `core/CoreOutboundTransportBuilder.kt`, `ui/settings/SettingsCoreAdvancedGroups.kt`, строки ×2 |
+| `e10fafe6` | udphop → `finalmask.udp` | да | `dto/V2rayStreamSettings.kt`, `core/CoreOutboundTransportBuilder.kt` |
+| `d4c3c796` | убрать `expectIPs = geoipCn` у DNS-сервера для `cnDomains` | **не взято — н/п** | — |
+| `8b4e966a` | `calculateRoutingRegionForDns` только по `direct`-паре | да (содержательная часть) | `core/CoreConfigDnsBuilder.kt`, тесты |
+| `9c71c260` | общий extra `EXTRA_REFRESH_AFTER_IMPORT` | **не взято — н/п в исходном виде** | — |
+| `600bb254` | per-app switch → работающему сервису | **не взято — н/п** | — |
+| `eed5e2d7` | автоскролл после сортировки (опционально) | не взято (время) | — |
+| `0b1ae2ae` | задержка до IP-lookup (опционально) | не взято (время) | — |
+
+**`37f3b516` — тесты форматов.** Порт 1:1: `SocksFmtTest` (4), `TrojanFmtTest` (3), `VlessFmtTest` (3),
+`VmessFmtTest` (4), `WireguardFmtTest` (4) — всего **18 тестов**. Адаптация одна: `VmessFmtTest` через
+рефлексию выставляет `LogUtil.cachedMinPriority = Log.VERBOSE`, и без восстановления это значение
+протекало в `SmartPoolLogUtilHookTest` (первый прогон упал ровно на нём: `LogUtil.i` чужого тега
+перестал молчать) — добавлены сохранение/восстановление поля в `@BeforeEach`/`@AfterEach`.
+
+**`9ec203cb`.** `FieldOptions.headerOptionsFor(network)` (`TCP → tcpHeaderOptions`, `KCP → kcpHeaderOptions`,
+иначе `null`); смена сети в `FormDropdownField` при `network != state.network` сбрасывает `headerType` в
+`"none"`, если он не входит в набор нового транспорта; `headerOptions` в `CommonNetworkFields` берётся из
+`headerOptionsFor`, ветка-заглушка `else -> listOf("---")` убрана.
+
+**`9e09f9bd`.** `toProfileItem`: `xhttpExtra = if (network == NetworkType.XHTTP.type) xhttpExtra.nullIfBlank()
+else null` (раньше писался при любом транспорте).
+
+**`8b3145d4`.** `ServerUiState.draftSnapshot()` (сохраняет скрытые поля `xhttpExtra`, `xdriveService/Secrets/Extra`,
+`browserDialerMode` и `publicKeyReality`, когда `publicKey == null`) + `Saver` переведён на
+`listSaver<ServerUiState, String>` с элементами `[json профиля, mtu, kcpMtu, kcpTti]`, чтобы незаполненные
+или недописанные числа не превращались в `null` при восстановлении.
+
+**`278d6ec7`.** В нашем дереве не было переключателя типа обфускации Hysteria2 (только поле
+`obfsPassword`), поэтому перенесена и исправляемая UI-часть: в `ServerUiState` добавлены `obfs`,
+`minPacketSize`, `maxPacketSize` (читаются в `fromProfileItem`, пишутся в `toProfileItem` только для
+Hysteria2); в `ServerHysteria2Activity` — `FormDropdownField` `none/salamander/gecko`, поля пароля и (для
+gecko) `min/max packet size`, а при смене типа обфускации gecko-размеры очищаются (логика фикса);
+строки `server_obfs_type`, `server_lab_min_packet_size`, `server_lab_max_packet_size` — en + ru.
+Сборка outbound (`CoreOutboundTransportBuilder`) уже учитывала `obfs/minPacketSize/maxPacketSize` из U1-8.
+
+**`fc926f52` + `e75dd93e` (подсказки WireGuard).** `ServerWireguardActivity`: `supportingText` у локального
+адреса (`server_lab_local_address_hint`, дефолт `V4,V6`) и у `remoteDNS` (`server_lab_remote_dns_hint`,
+дефолт `WIREGUARD_LOCAL_REMOTE_DNS`) — сами строки уже были в дереве после партии 4 (MASQUE).
+`WireguardFmt`: `localAddress`/`remoteDNS` по умолчанию `""` вместо подстановки констант; `ServerUiState`:
+дефолт `localAddress` = `"$V4,$V6"`, в `fromProfileItem` — `localAddress/remoteDNS ?: ""`;
+`parseWireguardConfFile` разбирает `[IPv6]:port`; `toOutboundWireguard` (наш адрес сборки WireGuard —
+`CoreOutboundProtocolBuilder`, не `CoreOutboundBuilder`) при пустом списке адресов берёт `[V4, V6]` (дальше
+фильтр по `PREF_IPV6_ENABLED`, как раньше). `WireguardFmtTest` (round-trip с явными значениями) проходит
+без изменений.
+
+**`ffc96144`.** `dto/V2rayConfig.kt`: `OutboundBean.targetStrategy`, удалён `OutSettingsBean.domainStrategy`
+(в нашем дереве не использовался нигде — проверено грепом: `domainStrategy` есть только у
+`sockopt`/`routing`); `CoreOutboundProtocolBuilder.toOutboundWireguard`: убрана ветка «`local`» (новое ядро
+понимает её само), остался только фильтр IPv6; строки `server_lab_remote_dns` (en+ru): убрано упоминание
+`"local"`.
+
+**`3a2af091`.** `AppConfig.PREF_HYSTERIA_PORT_HOPPING_INTERVAL = "pref_hysteria_port_hopping_interval"`;
+дефолт `"30"` — в `SettingsMigrationHelper.ensureDefaultSettings()` (наш аналог `SettingsManager.init`
+апстрима: `SettingsManager` в нашем дереве не содержит `ensureDefaultValue`); поле
+`title_pref_hysteria_port_hopping_interval` в Compose-группе `CoreSettingsGroup`
+(`ui/settings/SettingsCoreAdvancedGroups.kt`, `SettingsEditItem`); `CoreOutboundTransportBuilder`:
+`portHoppingInterval` профиля → глобальная настройка → `"30"`; строки en+ru.
+
+**`e10fafe6`.** `dto/V2rayStreamSettings.kt`: `MaskSettingsBean` += `mode`, `interval`, `remotePorts`;
+`QuicParamsBean` без `udpHop`/`UdpHopBean`. `CoreOutboundTransportBuilder` (Hysteria2): саламандра/gecko и
+udphop собираются в один список `finalmask.udp` (udphop — `type="udphop"`,
+`mode="intervallocal,intervalremote"`, `interval` = число или диапазон `min-max` с минимумом 5,
+`remotePorts = portHopping`), `quicParams` остаётся с `brutalUp/Down` и `congestion`. KCP: порядок масок
+приведён к апстримному (seed первым, header вторым, без `reverse`; в нашем коде результат был тем же —
+это выравнивание кода, не изменение поведения).
+
+**`8b4e966a`.** В нашем дереве region для DNS считает `CoreConfigDnsBuilder.routingRegionFromRulesets`
+(вызов из `CoreConfigContextBuilder.calculateRoutingRegionForDns`), правила берутся из
+`v2rayConfig.routing.rules`, а не из хранилища rulesets, поэтому из коммита взята содержательная часть:
+у обоих правил пары требуется `outboundTag == AppConfig.TAG_DIRECT` (апстрим #6532). Фильтр `enabled`
+(у нас нет `decodeRoutingRulesets`) и `excludeRegionDomains` в `buildDnsFromRoutingRules` (в нашем
+`CoreConfigDnsBuilder.configureDns` нет правил-доменных DNS-серверов) — н/п. Тесты: в
+`CoreConfigDnsRegionTest` паре задан `outboundTag = TAG_DIRECT` и добавлены 2 негативных кейса (ip-правило
+с `TAG_PROXY`, domain-правило с `TAG_PROXY`); в `CoreConfigProcessRuleTest` глобальной паре задан
+`TAG_DIRECT`. Порядок правил не затронут (`dnsRulesAreAppendedAndNeverPushTheDirectSocksRuleFromIndexZero`
+зелёный).
+
+### 12.2. Не взято и почему
+
+- **`d4c3c796`** — н/п: в нашем дереве нет DNS-сервера с `domains = cnDomains` и `expectIPs = geoipCn`
+  (DNS собирает `CoreConfigDnsBuilder.configureDns`: domestic-серверы с `finalQuery` + region-серверы с
+  `expectIPs = ["geoip:<region>"]`). Удалять нечего, поведение DNS не изменилось; тесты порядка правил и
+  `expectIPs` (`CoreConfigDnsRegionTest`) зелёные.
+- **`9c71c260`** — н/п в исходном виде: в нашем дереве нет ни константы `EXTRA_REFRESH_AFTER_IMPORT`, ни
+  `MainActivity.onNewIntent`; `UrlSchemeActivity` стартует `MainActivity` сразу и импортирует
+  асинхронно (`AngConfigManager.importBatchConfig`). Перенос одной константы поведения не меняет;
+  полноценный перенос (обновление списка после импорта по URL-scheme) — кандидат в T12-8 вместе с
+  обновлением списка/`MainViewModel`.
+- **`600bb254`** — н/п: per-app routing в нашем дереве отсутствует (`PREF_PER_APP_PROXY`,
+  `PREF_BYPASS_APPS`, `PerAppProxyViewModel` нет — `vm/**` удалён clean-core), `VpnBuilderHelper.configurePerAppProxy`
+  только исключает собственный пакет (`addDisallowedApplication`), переключателей per-app в настройках нет.
+- **`eed5e2d7`**, **`0b1ae2ae`** (опциональные) — не взяты по времени, переносятся в партию 7/8.
+
+### 12.3. Тесты
+
+Новые наборы (порт `37f3b516`): `SocksFmtTest` (4), `TrojanFmtTest` (3), `VlessFmtTest` (3),
+`VmessFmtTest` (4), `WireguardFmtTest` (4) — **+5 наборов / +18 тестов**.
+Правки существующих: `CoreConfigDnsRegionTest` (паре `TAG_DIRECT` + 2 негативных кейса по `8b4e966a`,
+то же число тестов), `CoreConfigProcessRuleTest` (глобальной паре `TAG_DIRECT`).
+Юнит-тестов на UI-правки (Compose-состояние) в проекте нет — они проверяются сборкой, линтом и
+компиляцией Compose-экранов; поведение outbound-части (udphop/маски) проверено компиляцией и разбором
+diff с апстримом (тестов на гистерию в дереве нет).
+
+### 12.4. Числа (из артефактов)
+
+- **UNIT** `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` (каталог
+  `app/build/test-results/testFdroidDebugUnitTest` предварительно удалён) = **BUILD SUCCESSFUL**:
+  XML **140 наборов / 854 теста / 0 failures / 0 errors / 1 skipped** (было 135/836/0/0/1; +5 наборов,
+  +18 тестов).
+- **Линт** `:app:lintFdroidDebug` = **BUILD SUCCESSFUL** (2m47s), `app/build/reports/lint-results-fdroidDebug.txt`:
+  **0 errors / 287 warnings / 2 hints** (порог 287 соблюдён; предупреждений по добавленному коду нет).
+- **APK** `:app:assembleFdroidDebug :app:assembleTvDebug` = **BUILD SUCCESSFUL** (2m16s):
+  `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` 34 210 181 Б (vc 5_076_901, файл 05:39:47); `v2rayNG_2.4.9_arm64-v8a.apk`
+  (tv) 34 209 981 Б (vc 4_000_769, файл 05:41:22); версия 2.4.9.
+- **Обвязка** `python -m unittest discover -s E:\v2rayNG\scripts\ui -p "test_app_ui.py"` = **103 OK** (9.2s).
+- **Грепы 7 запретов clean-core** (`POLICYGROUP|policyGroup`, `res/layout`, `*Binding`, `BaseActivity`,
+  `V2RayVpnService`, `V2rayConfigManager`, `V2RayServiceManager`, `DIAG`, `VpnService.protect()`,
+  `println(`) по добавленным строкам diff (**267** строк) и по 5 новым тестам = **0**.
+
+### 12.5. Отклонения и решения
+
+1. **WireGuard-сборка живёт в `CoreOutboundProtocolBuilder`**, а не в `CoreOutboundBuilder` (как у
+   апстрима) — правки `fc926f52`/`e75dd93e`/`ffc96144` внесены туда; `CoreOutboundBuilder` в нашем
+   дереве содержит только `createInitOutbound`/mux/xdrive и не требует изменений.
+2. **Настройки — Compose**: `SettingsActivity`-эквивалента нет; поле глобального интервала port hopping
+   добавлено в `CoreSettingsGroup` (`ui/settings/SettingsCoreAdvancedGroups.kt`). Группы «Fragment»
+   (куда апстрим ставит поле рядом) в нашем дереве нет вообще.
+3. **Дефолт настройки** прописан в `SettingsMigrationHelper.ensureDefaultSettings()` (наш аналог
+   `SettingsManager.init`), т.к. `ensureDefaultValue` в нашем `SettingsManager` отсутствует.
+4. **`278d6ec7`** потребовал добора UI-части (переключатель обфускации + gecko-поля + 3 строки), которых
+   в нашем дереве не было; без них фикс «сброса устаревших размеров» не имеет смысла.
+5. **`8b4e966a`** применён к `CoreConfigDnsBuilder.routingRegionFromRulesets` (наша точка расчёта
+   region) вместо апстримного `calculateRoutingRegionForDns` по `decodeRoutingRulesets`; существующие
+   тесты пришлось дополнить `outboundTag = TAG_DIRECT` (у апстрима те же данные приходят из хранилища
+   rulesets с тегом).
+6. **Утечка `LogUtil.cachedMinPriority`** из `VmessFmtTest` (рефлексия портированного теста) ломала
+   `SmartPoolLogUtilHookTest`; исправлено восстановлением значения в `@AfterEach`.
+
+### 12.6. Риски
+
+- **`8b4e966a` (поведение DNS).** Если у пользователя последние два глобальных правила — пара
+  `geoip:<region>` / `geosite:<region>`, но с `outboundTag = proxy` (а не `direct`), регион больше не
+  определяется → `PREF_DNS_VALIDATE_REGION` не добавляет region-серверы с `expectIPs`. Это осознанное
+  поведение апстрима (#6532); на устройстве нужно проверить, что при `direct`-паре CN-домены резолвятся
+  domestic-DNS с валидацией, а при `proxy`-паре — без region-серверов (этап 3, отчёт 90).
+- **`d4c3c796` не применён**: наш DNS-блок не содержит сервера `domains = cnDomains` с
+  `expectIPs = geoipCn` — если такой сервер когда-нибудь появится (T12-9), удаление `expectIPs` нужно
+  повторить.
+- **Hysteria2 `finalmask.udp` (`e10fafe6`)**: `quicParams.udpHop` больше не пишется; вместо него маска
+  `udphop` с `mode = intervallocal,intervalremote`. Требует проверки на устройстве с профилем
+  `portHopping` (наш APK несёт ядро v26.12.22 — апстрим делал фикс под это же поколение ядра).
+- **KCP-маски** (`e10fafe6`): порядок масок выровнен с апстримом формально (поведение совпадало и до
+  правки) — отдельного риска нет, но проверить kcp-профиль на устройстве стоит в общем регрессе T12-7.
+- **WireGuard-дефолты**: пустой `localAddress`/`remoteDNS` в профиле теперь не заменяется константами в
+  редакторе/формате, а подставляется при сборке outbound (`toOutboundWireguard`: `[V4, V6]` для адресов и
+  `WIREGUARD_LOCAL_REMOTE_DNS` для DNS, с фильтром по IPv6). Профили, импортированные ранее, получат
+  пустые поля в редакторе и увидят подсказку — поведение ядра то же.
+- **`targetStrategy`** добавлен в DTO, но нигде не выставляется (как и у апстрима — только поле).
+- **UI-правки (`9ec203cb`, `9e09f9bd`, `8b3145d4`, `278d6ec7`) юнит-тестами не покрыты** — только
+  компиляция/линт; ручная проверка редакторов на устройстве остаётся на этап 3.
+
+### 12.7. Что переносится дальше
+
+Порядок: **T12-8** (подписки — дробить на 3 партии: A — `SubscriptionInfoParser`/`SubscriptionUsageInfo`
++ `fe8f0315` + `b6f19bbc` + `ecfc3891`/`d3d4c1ec`; B — `10a9843d` + `a947749b` + `4d4cb71a`/
+`4395e2d1`/`30431ec2`/`bb59a71c`/`15811812` + `1d28f586`; C — `b8d13bf5`/`f94e9978`/`591cc251`/`6e9dfe2a`
+инфо-бокс + возврат иконок `ic_refresh_24dp`/`ic_stopwatch_24dp`) → **T12-9** (правила/DNS сверх U1,
+`6e3945ec`) → **T12-10** (Base64 `acd876d0`/`c5d9141f`, Language; geo-ассеты — осознанный пропуск) →
+**T12-11** (`hev-socks5-tunnel` 2.18.0 → 2.21.0).
+Не взято из T12-7 и переносится: `9c71c260` (обновление списка после импорта по URL-scheme — логично
+класть в T12-8 рядом с обновлением списка), опциональные `eed5e2d7` (автоскролл после сортировки) и
+`0b1ae2ae` (задержка до IP-lookup). **T12-7 закрыт** по всем коммитам, кроме перечисленных
+н/п (`d4c3c796`, `600bb254`) и перенесённых.
+
+### 12.8. Состояние для следующего агента
+
+- Изменения партии 6 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `87c8cb4f`): `M` — `AppConfig.kt`, `core/CoreConfigDnsBuilder.kt`,
+  `core/CoreOutboundProtocolBuilder.kt`, `core/CoreOutboundTransportBuilder.kt`, `dto/V2rayConfig.kt`,
+  `dto/V2rayStreamSettings.kt`, `fmt/WireguardFmt.kt`, `handler/SettingsMigrationHelper.kt`,
+  `ui/server/ServerCommonFields.kt`, `ui/server/ServerHysteria2Activity.kt`,
+  `ui/server/ServerUiState.kt`, `ui/server/ServerWireguardActivity.kt`,
+  `ui/settings/SettingsCoreAdvancedGroups.kt`, `res/values/strings.xml`, `res/values-ru/strings.xml`,
+  `test/.../core/CoreConfigDnsRegionTest.kt`, `test/.../core/CoreConfigProcessRuleTest.kt`; `??` — 5 новых
+  тестов форматов (`test/.../fmt/{Socks,Trojan,Vless,Vmess,Wireguard}FmtTest.kt`); плюс этот отчёт и
+  `docs/state/t12.md`. Коммит и push — оркестратор.
+- Числа на этом состоянии: UNIT **140/854/0/0/1**; линт — см. §12.4; APK — см. §12.4; `test_app_ui.py`
+  **103 OK**; грепы запретов 0 (267 добавленных строк).
+- Тулчейн/версия приложения (`769` / `2.4.9`) не менялись; устройство `ca8fcf7` не трогалось; на
+  устройстве партия **не проверялась** (этап 3, отчёт 90).

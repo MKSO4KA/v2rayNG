@@ -26,6 +26,7 @@ fun CoreSettingsGroup(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
     var dnsParallelQuery by rememberMmkvBool(AppConfig.PREF_DNS_PARALLEL_QUERY, false)
     var dnsServeStale by rememberMmkvBool(AppConfig.PREF_DNS_SERVE_STALE, false)
     var dnsValidateRegion by rememberMmkvBool(AppConfig.PREF_DNS_VALIDATE_REGION, true)
+    var hysteriaPortHoppingInterval by rememberMmkvString(AppConfig.PREF_HYSTERIA_PORT_HOPPING_INTERVAL, "30")
     var mode by rememberMmkvString(AppConfig.PREF_MODE, AppConfig.VPN)
     var useHevTun by rememberMmkvBool(AppConfig.PREF_USE_HEV_TUNNEL, true)
     var localProxyEnabled by rememberMmkvBool(AppConfig.PREF_ENABLE_LOCAL_PROXY, true)
@@ -41,6 +42,7 @@ fun CoreSettingsGroup(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
     SettingsSwitchItem(stringResource(R.string.title_dns_parallel_query), stringResource(R.string.summary_dns_parallel_query), checked = dnsParallelQuery, onCheckedChange = { dnsParallelQuery = it })
     SettingsSwitchItem(stringResource(R.string.title_dns_serve_stale), stringResource(R.string.summary_dns_serve_stale), checked = dnsServeStale, onCheckedChange = { dnsServeStale = it })
     SettingsSwitchItem(stringResource(R.string.title_pref_dns_validate_region), stringResource(R.string.summary_pref_dns_validate_region), checked = dnsValidateRegion, onCheckedChange = { dnsValidateRegion = it })
+    SettingsEditItem(stringResource(R.string.title_pref_hysteria_port_hopping_interval), value = hysteriaPortHoppingInterval, onValueChanged = { hysteriaPortHoppingInterval = it })
 }
 
 @Composable

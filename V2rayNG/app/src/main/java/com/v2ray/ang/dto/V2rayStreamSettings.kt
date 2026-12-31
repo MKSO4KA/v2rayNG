@@ -226,7 +226,11 @@ data class StreamSettingsBean(
                 val maxSplit: String? = null,
                 val reset: Int? = null,
                 val noise: List<NoiseMaskBean>? = null,
-                val packetSize: String? = null
+                val packetSize: String? = null,
+                /* Upstream e10fafe6: port hopping moved from quicParams.udpHop to a `udphop` mask. */
+                val mode: String? = null,
+                val interval: String? = null,
+                val remotePorts: String? = null
             ) {
                 data class NoiseMaskBean(
                     val rand: String? = null,
@@ -239,12 +243,6 @@ data class StreamSettingsBean(
             var congestion: String? = null,
             var brutalUp: String? = null,
             var brutalDown: String? = null,
-            var udpHop: UdpHopBean? = null,
-        ) {
-            data class UdpHopBean(
-                var ports: String? = null,
-                var interval: String? = null
-            )
-        }
+        )
     }
 }

@@ -6,6 +6,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.NetworkType
 import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.extension.nullIfBlank
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 
@@ -47,12 +48,17 @@ object CoreOutboundTransportBuilder {
                 profileItem.kcpTti?.let { kcpSetting.tti = it }
                 streamSettings.kcpSettings = kcpSetting
                 val udpMaskList = mutableListOf<StreamSettingsBean.FinalMaskBean.MaskBean>()
+                // Upstream e10fafe6: the seed mask goes first, the header mask after it (no reverse).
+                udpMaskList.add(
+                    StreamSettingsBean.FinalMaskBean.MaskBean(
+                        type = "mkcp-legacy",
+                        settings = if (seed.isNullOrEmpty()) null else StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(value = seed)
+                    )
+                )
                 if (!headerType.isNullOrEmpty() && headerType != "none") {
                     val kcpHeaderType = if (headerType == "wechat-video") "wechat" else headerType
                     udpMaskList.add(StreamSettingsBean.FinalMaskBean.MaskBean(type = "mkcp-legacy", settings = StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(header = kcpHeaderType, value = if (headerType == "dns" && !host.isNullOrEmpty()) host else null)))
                 }
-                udpMaskList.add(StreamSettingsBean.FinalMaskBean.MaskBean(type = "mkcp-legacy", settings = if (seed.isNullOrEmpty()) null else StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(value = seed)))
-                udpMaskList.reverse()
                 streamSettings.finalmask = StreamSettingsBean.FinalMaskBean(udp = udpMaskList.toList())
             }
             NetworkType.WS.type -> {
@@ -110,12 +116,8 @@ object CoreOutboundTransportBuilder {
                     brutalDown = profileItem.bandwidthDown?.nullIfBlank(),
                 )
                 quicParams.congestion = if (quicParams.brutalUp != null || quicParams.brutalDown != null) "brutal" else null
-                if (profileItem.portHopping.isNotNullEmpty()) {
-                    val rawInterval = profileItem.portHoppingInterval?.trim().nullIfBlank()
-                    val interval = rawInterval?.toIntOrNull()?.let { if (it < 5) "30" else rawInterval } ?: "30"
-                    quicParams.udpHop = StreamSettingsBean.FinalMaskBean.QuicParamsBean.UdpHopBean(ports = profileItem.portHopping, interval = interval)
-                }
-                val finalmask = StreamSettingsBean.FinalMaskBean(quicParams = quicParams)
+                // Upstream e10fafe6: obfuscation and port hopping are both `finalmask.udp` masks now.
+                val hyUdpFinalmasks = mutableListOf<StreamSettingsBean.FinalMaskBean.MaskBean>()
                 if (profileItem.obfsPassword.isNotNullEmpty() && !profileItem.obfs.equals("none", ignoreCase = true)) {
                     val isGecko = profileItem.isGeckoObfs()
                     val packetSize = if (isGecko) {
@@ -125,16 +127,58 @@ object CoreOutboundTransportBuilder {
                     } else {
                         null
                     }
-                    finalmask.udp = listOf(
+                    hyUdpFinalmasks.add(
                         StreamSettingsBean.FinalMaskBean.MaskBean(
                             type = "salamander",
                             settings = StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(
-                                password = profileItem.obfsPassword.orEmpty(),
+                                password = profileItem.obfsPassword,
                                 packetSize = packetSize
                             )
                         )
                     )
                 }
+                if (profileItem.portHopping.isNotNullEmpty()) {
+                    // Upstream 3a2af091: a per-profile interval wins, then the global setting, then 30.
+                    val rawInterval = profileItem.portHoppingInterval?.trim().nullIfBlank()
+                        ?: MmkvManager.decodeSettingsString(AppConfig.PREF_HYSTERIA_PORT_HOPPING_INTERVAL)?.trim().nullIfBlank()
+                    val interval = if (rawInterval == null) {
+                        "30"
+                    } else {
+                        val singleValue = rawInterval.toIntOrNull()
+                        if (singleValue != null) {
+                            if (singleValue < 5) "30" else rawInterval
+                        } else {
+                            val parts = rawInterval.split('-')
+                            if (parts.size == 2) {
+                                val start = parts[0].trim().toIntOrNull()
+                                val end = parts[1].trim().toIntOrNull()
+                                if (start != null && end != null) {
+                                    val minStart = maxOf(5, start)
+                                    val minEnd = maxOf(minStart, end)
+                                    "$minStart-$minEnd"
+                                } else {
+                                    "30"
+                                }
+                            } else {
+                                "30"
+                            }
+                        }
+                    }
+                    hyUdpFinalmasks.add(
+                        StreamSettingsBean.FinalMaskBean.MaskBean(
+                            type = "udphop",
+                            settings = StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(
+                                mode = "intervallocal,intervalremote",
+                                interval = interval,
+                                remotePorts = profileItem.portHopping
+                            )
+                        )
+                    )
+                }
+                val finalmask = StreamSettingsBean.FinalMaskBean(
+                    udp = hyUdpFinalmasks.toList(),
+                    quicParams = quicParams
+                )
                 streamSettings.hysteriaSettings = hysteriaSetting
                 streamSettings.finalmask = finalmask
             }

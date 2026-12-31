@@ -136,9 +136,10 @@ object CoreConfigDnsBuilder {
     }
 
     /**
-     * Region of the user's routing ruleset pair (upstream `5fa043e9`): the last two rulesets must be
-     * `ip = [geoip:<region>]` followed by `domain = [geosite:<region>]` with the same `<region>`.
-     * Anything else — no pair, different regions, extra entries — gives null (no validation).
+     * Region of the user's routing ruleset pair (upstream `5fa043e9`, tightened by `8b4e966a`): the
+     * last two global rules must be `ip = [geoip:<region>]` followed by `domain = [geosite:<region>]`
+     * with the same `<region>` and both routing to `direct`. Anything else — no pair, a different
+     * outbound tag, different regions, extra entries — gives null (no validation).
      */
     internal fun routingRegionFromRulesets(rules: List<RulesBean>?): String? {
         if (rules == null) return null
@@ -146,6 +147,7 @@ object CoreConfigDnsBuilder {
         val global = rules.filter { CoreConfigManager.appliesToAllApps(it) }
         if (global.size < 2) return null
         val (secondLast, last) = global.takeLast(2)
+        if (secondLast.outboundTag != AppConfig.TAG_DIRECT || last.outboundTag != AppConfig.TAG_DIRECT) return null
         val ip = secondLast.ip
         val domain = last.domain
         if (ip == null || ip.size != 1 || !ip[0].startsWith("geoip:")) return null

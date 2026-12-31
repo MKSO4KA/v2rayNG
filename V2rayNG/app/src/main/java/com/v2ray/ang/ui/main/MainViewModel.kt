@@ -1,6 +1,7 @@
 package com.v2ray.ang.ui.main
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -16,6 +17,7 @@ import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.smartpool.SmartPoolManager
 import com.v2ray.ang.ui.base.BaseViewModel
 import com.v2ray.ang.ui.subscription.SubscriptionUpdateViewModel
+import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -141,6 +143,27 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
     fun refreshUiSettings() {
         _uiState.update {
             it.copy(confirmRemove = dataSource.getConfirmRemove(), doubleColumnDisplay = dataSource.getDoubleColumnDisplay())
+        }
+    }
+
+    /**
+     * Import a configuration file the user picked in the file chooser (upstream `686dfd87`).
+     * The file is read on the IO dispatcher: the picker used to be read on the main thread, which
+     * blocked the UI on large subscriptions.
+     */
+    fun importConfigFile(uri: Uri) {
+        viewModelScope.launch(ioDispatcher) {
+            val text = try {
+                app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to read content from URI", e)
+                null
+            }
+            if (text.isNullOrEmpty()) {
+                toastError(R.string.toast_failure)
+                return@launch
+            }
+            launchLoading { actionHandler.importBatch(text, uiState.value.selectedGroupId, { setupGroupTab(true) }, { toastError(R.string.toast_failure) }) }
         }
     }
 

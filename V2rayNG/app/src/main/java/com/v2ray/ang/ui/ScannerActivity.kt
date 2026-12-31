@@ -2,6 +2,7 @@ package com.v2ray.ang.ui
 
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import androidx.camera.core.CameraControl
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.enums.PermissionType
 import com.v2ray.ang.extension.toast
+import com.v2ray.ang.helper.FileChooserHelper
 import com.v2ray.ang.ui.base.HelperBaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.util.LogUtil
@@ -31,6 +33,10 @@ import com.v2ray.ang.util.QRCodeDecoder
 
 class ScannerActivity : HelperBaseComponentActivity() {
     private val uiState = mutableStateOf(ScannerUiState.IDLE)
+
+    // Upstream `686dfd87`: the picker result must reach a recreated activity. The MIME filter stays
+    // on image MIME type (`image`, as before), and is passed through the helper constructor.
+    private val files = FileChooserHelper(this, "image/*", onFileSelected = { uri -> decodeQRCodeFromImage(uri) })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,22 +73,23 @@ class ScannerActivity : HelperBaseComponentActivity() {
     }
 
     private fun showFileChooser() {
-        launchFileChooser("image/*") { uri ->
-            if (uri == null) return@launchFileChooser
-            try {
-                val inputStream = contentResolver.openInputStream(uri)
-                val bitmap = BitmapFactory.decodeStream(inputStream)
-                inputStream?.close()
-                val text = QRCodeDecoder.syncDecodeQRCode(bitmap)
-                if (text.isNullOrEmpty()) {
-                    toast(R.string.toast_decoding_failed)
-                } else {
-                    finished(text)
-                }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Failed to decode QR code from file", e)
+        files.launch()
+    }
+
+    private fun decodeQRCodeFromImage(uri: Uri) {
+        try {
+            val inputStream = contentResolver.openInputStream(uri)
+            val bitmap = BitmapFactory.decodeStream(inputStream)
+            inputStream?.close()
+            val text = QRCodeDecoder.syncDecodeQRCode(bitmap)
+            if (text.isNullOrEmpty()) {
                 toast(R.string.toast_decoding_failed)
+            } else {
+                finished(text)
             }
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Failed to decode QR code from file", e)
+            toast(R.string.toast_decoding_failed)
         }
     }
 }

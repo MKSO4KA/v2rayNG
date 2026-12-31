@@ -30,6 +30,7 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.helper.FileChooserHelper
 import com.v2ray.ang.smartpool.SmartPoolManager
 import com.v2ray.ang.ui.AboutActivity
 import com.v2ray.ang.ui.base.HelperBaseComponentActivity
@@ -59,6 +60,9 @@ class MainActivity : HelperBaseComponentActivity() {
     private val mainViewModel: MainViewModel by viewModels {
         MainViewModel.Factory(application, MainRepository(application as AngApplication))
     }
+
+    /** Upstream `686dfd87`: registered at creation so a picker result survives activity recreation. */
+    private val files = FileChooserHelper(this, onFileSelected = { mainViewModel.importConfigFile(it) })
 
     /** Two-step BACK policy for the remote and KEYCODE_BUTTON_B (one code path). */
     private val dpadBack = DpadBackController()
@@ -324,16 +328,7 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun importConfigLocal() {
-        launchFileChooser { uri ->
-            if (uri == null) return@launchFileChooser
-            try {
-                contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                    mainViewModel.onAction(MainAction.ImportBatchConfig(reader.readText()))
-                }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Failed to read content from URI", e)
-            }
-        }
+        files.launch()
     }
 
     private fun openNearbyShare() {

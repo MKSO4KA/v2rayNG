@@ -1,7 +1,6 @@
 package com.v2ray.ang.ui.main
 
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.R
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,17 +20,6 @@ internal class MainActionHandler(
             if (e is CancellationException) throw e
             LogUtil.e(AppConfig.TAG, "Import batch failed", e)
             onError()
-        }
-    }
-
-    suspend fun updateSubs(groupId: String, onResult: (String, Boolean) -> Unit) = withContext(ioDispatcher) {
-        try {
-            val result = operations.updateSubscriptions(groupId)
-            val msg = dataSource.getString(R.string.title_update_subscription_result, result.configCount, result.successCount, result.failureCount, result.skipCount)
-            onResult(msg, result.configCount > 0)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            LogUtil.e(AppConfig.TAG, "Sub update failed", e)
         }
     }
 

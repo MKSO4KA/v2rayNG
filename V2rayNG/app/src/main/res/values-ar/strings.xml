@@ -409,7 +409,6 @@
     <string name="acc_edit">تعديل</string>
     <string name="acc_delete">حذف</string>
     <string name="acc_save">حفظ</string>
-    <string name="acc_update_subscriptions">تحديث الاشتراكات</string>
     <string name="permission_camera">الكاميرا</string>
     <string name="permission_notification">الإشعارات</string>
     <string name="permission_local_network">الشبكة المحلية</string>

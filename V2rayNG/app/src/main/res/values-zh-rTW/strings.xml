@@ -404,7 +404,6 @@
     <string name="acc_edit">編輯</string>
     <string name="acc_delete">刪除</string>
     <string name="acc_save">儲存</string>
-    <string name="acc_update_subscriptions">更新訂閱</string>
     <string name="permission_camera">相機</string>
     <string name="permission_notification">通知</string>
     <string name="permission_local_network">區域網路</string>

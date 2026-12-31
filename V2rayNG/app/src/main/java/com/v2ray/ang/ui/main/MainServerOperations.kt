@@ -1,10 +1,7 @@
 package com.v2ray.ang.ui.main
 
-import com.v2ray.ang.R
-import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.ServersCache
-import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.extension.isComplexType
 
 internal class MainServerOperations(
@@ -14,15 +11,6 @@ internal class MainServerOperations(
         configText: String,
         selectedGroupId: String
     ): Pair<Int, Int> = dataSource.importBatchConfig(configText, selectedGroupId, true)
-
-    fun updateSubscriptions(subId: String): SubscriptionUpdateResult =
-        if (subId.isEmpty()) {
-            dataSource.updateConfigViaSubAll()
-        } else {
-            val item = dataSource.getSubscriptionItem(subId)
-                ?: return SubscriptionUpdateResult(0, 0, 0, 0)
-            dataSource.updateConfigViaSub(SubscriptionCache(subId, item))
-        }
 
     fun exportConfigs(selectedGroupId: String, servers: List<ServersCache>): Int {
         val guids = if (selectedGroupId.isEmpty()) {

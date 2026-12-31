@@ -404,7 +404,6 @@
     <string name="acc_edit">Chỉnh sửa</string>
     <string name="acc_delete">Xóa</string>
     <string name="acc_save">Lưu</string>
-    <string name="acc_update_subscriptions">Cập nhật các gói đăng ký</string>
     <string name="permission_camera">Máy ảnh</string>
     <string name="permission_notification">Thông báo</string>
     <string name="permission_local_network">Mạng cục bộ</string>

@@ -1,12 +1,10 @@
 package com.v2ray.ang.ui.main
 
-import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
 import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.dto.entities.SubscriptionCache
-import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.enums.EConfigType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -30,7 +28,6 @@ class MainServerOperationsTest {
         override fun getString(resId: Int): String = ""
         override fun getString(resId: Int, vararg formatArgs: Any): String = ""
         override fun getSubscriptions(): List<SubscriptionCache> = emptyList()
-        override fun getSubscriptionItem(id: String): SubscriptionItem? = null
         override fun getServerGuidList(groupId: String): List<String> = emptyList()
         override fun decodeServerConfig(guid: String): ProfileItem? = null
         override fun decodeAffiliationInfo(guid: String): ServerAffiliationInfo? = null
@@ -43,8 +40,6 @@ class MainServerOperationsTest {
         override fun sortByTestResultsForSub(subId: String) { sortedSubs.add(subId) }
         override fun getSubsList(): List<String> = listOf("sub1", "sub2")
         override suspend fun importBatchConfig(server: String?, subscriptionId: String, updateUI: Boolean): Pair<Int, Int> = Pair(1, 0)
-        override fun updateConfigViaSubAll(): SubscriptionUpdateResult = SubscriptionUpdateResult(1, 1, 0, 0)
-        override fun updateConfigViaSub(subscriptionCache: SubscriptionCache): SubscriptionUpdateResult = SubscriptionUpdateResult(1, 1, 0, 0)
         override fun shareNonCustomConfigsToClipboard(guids: List<String>): Int = guids.size
         override fun share2QRCode(guid: String): android.graphics.Bitmap? = null
         override fun share2Clipboard(guid: String): Boolean = true

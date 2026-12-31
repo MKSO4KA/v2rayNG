@@ -405,7 +405,6 @@
     <string name="acc_edit">ویرایش</string>
     <string name="acc_delete">حذف</string>
     <string name="acc_save">ذخیره</string>
-    <string name="acc_update_subscriptions">به‌روزرسانی اشتراک‌ها</string>
     <string name="permission_camera">دوربین</string>
     <string name="permission_notification">اعلان</string>
     <string name="permission_local_network">شبکه محلی</string>

@@ -3,21 +3,15 @@ package com.v2ray.ang.ui.subscription
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.viewModelScope
-import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
-import com.v2ray.ang.dto.SubscriptionUpdateMessage
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.extension.moveItem
-import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
-import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.ui.base.BaseViewModel
-import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.QRCodeDecoder
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,61 +80,25 @@ class SubscriptionsViewModel(application: Application) : BaseViewModel(applicati
         }
     }
 
-    fun updateSubscriptions() {
-        val updateSubscription = MmkvManager.decodeSettingsBool(AppConfig.PREF_UPDATE_SUBSCRIPTION, false)
-        val autoTestAfterUpdateSubscription = MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_TEST_AFTER_UPDATE_SUBSCRIPTION, false)
+    private val subscriptionUpdates by lazy { SubscriptionUpdateViewModel(app) }
 
-        when {
-            // If auto test is enabled, trigger background service for long-running task
-            autoTestAfterUpdateSubscription -> updateSubscriptionsMore()
-            // If only update is enabled, perform local update with UI loading state
-            updateSubscription -> updateSubscriptionsOnly()
-        }
+    fun getUpdatableSubscriptions(): List<SubscriptionCache> =
+        subscriptionUpdates.getUpdatableSubscriptions()
+
+    /** Quick update of one subscription ([subId]) or of every subscription, without auto test. */
+    fun updateSubscriptionsOnly(subId: String? = null) {
+        subscriptionUpdates.updateSubscriptionsOnly(
+            subId = subId,
+            onLoadingStateChanged = { loading -> setLoading(loading) },
+            onUpdated = { reload() }
+        )
     }
 
-    fun updateSubscriptionsOnly() {
-        launchLoading {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    AngConfigManager.updateConfigViaSubAll()
-                }
-
-                when {
-                    result.successCount + result.failureCount + result.skipCount == 0 ->
-                        toast(R.string.title_update_subscription_no_subscription)
-
-                    result.successCount > 0 && result.failureCount + result.skipCount == 0 ->
-                        toast(
-                            getQuantityString(
-                                R.plurals.title_update_config_count,
-                                result.configCount,
-                                result.configCount,
-                            )
-                        )
-
-                    else ->
-                        toast(getString(R.string.title_update_subscription_result, result.configCount, result.successCount, result.failureCount, result.skipCount))
-                }
-                reload()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Subscription update failed", e)
-                toastError(R.string.toast_failure)
-            }
-        }
-    }
-
-    fun updateSubscriptionsMore() {
-        SettingsChangeManager.makeSetupGroupTab()
-        val subIds = MmkvManager.decodeSubscriptions()
-            .filter { it.subscription.enabled && it.subscription.url.isNotEmpty() }
-            .map { it.guid }
-
-        if (subIds.isNotEmpty()) {
-            MessageHelper.sendMsg2SubscriptionService(app, SubscriptionUpdateMessage(AppConfig.MSG_SUB_UPDATE_START, false, subIds))
-        }
-
-        toast(R.string.subscription_updater_job_tips)
+    /** Background update of the subscriptions selected in [SubscriptionUpdateDialog]. */
+    fun updateSubscriptionsMore(subIds: List<String>?) {
+        subscriptionUpdates.updateSubscriptionsMore(
+            subIds = subIds,
+            onUpdated = { reload() }
+        )
     }
 }

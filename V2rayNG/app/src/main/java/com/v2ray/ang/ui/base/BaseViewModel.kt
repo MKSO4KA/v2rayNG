@@ -113,6 +113,14 @@ abstract class BaseViewModel(application: Application) : AndroidViewModel(applic
     }
 
     /**
+     * Update isLoading state. The screens that run the shared subscription update dialog own the
+     * loading indicator, so they set it from the callback of the update (upstream `30431ec2`).
+     */
+    fun setLoading(loading: Boolean) {
+        _isLoading.value = loading
+    }
+
+    /**
      * Helper method: execute task in coroutine and automatically manage isLoading state.
      */
     protected fun launchLoading(block: suspend CoroutineScope.() -> Unit) {

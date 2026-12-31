@@ -6,14 +6,18 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,7 +70,7 @@ class SubSettingActivity : BaseComponentActivity() {
             isLoading = isLoading,
             onBackClick = { finish() },
             onAddClick = { startActivity(Intent(this, SubEditActivity::class.java)) },
-            onSubUpdate = { viewModel.updateSubscriptions() },
+            onSubUpdate = { subId -> viewModel.updateSubscriptionsOnly(subId) },
             onEditSub = { subId -> startActivity(Intent(this, SubEditActivity::class.java).putExtra("subId", subId)) },
             onRemoveSub = { subId -> viewModel.remove(subId) },
             onShareQRCode = viewModel::shareQRCode,
@@ -89,13 +93,14 @@ fun SubSettingScreen(
     isLoading: Boolean,
     onBackClick: () -> Unit,
     onAddClick: () -> Unit,
-    onSubUpdate: () -> Unit,
+    onSubUpdate: (String?) -> Unit,
     onEditSub: (String) -> Unit,
     onRemoveSub: (String) -> Unit,
     onShareQRCode: (String) -> Unit,
     onShareClipboard: (String) -> Unit
 ) {
     val subscriptions by viewModel.subsFlow.collectAsStateWithLifecycle()
+    var showMenu by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<SubscriptionDeleteTarget?>(null) }
     val confirmRemove = MmkvManager.decodeSettingsBool(AppConfig.PREF_CONFIRM_REMOVE, false)
@@ -121,8 +126,30 @@ fun SubSettingScreen(
                     IconButton(onClick = onAddClick, modifier = Modifier.dpadFocusRing()) {
                         Icon(painterResource(R.drawable.ic_add_24dp), contentDescription = stringResource(R.string.acc_add_subscription))
                     }
-                    IconButton(onClick = { showUpdateDialog = true }, modifier = Modifier.dpadFocusRing()) {
-                        Icon(painterResource(R.drawable.ic_restore_24dp), contentDescription = stringResource(R.string.acc_update_subscriptions))
+                    Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
+                        IconButton(onClick = { showMenu = true }, modifier = Modifier.dpadFocusRing()) {
+                            Icon(painterResource(R.drawable.ic_more_vert_24dp), contentDescription = stringResource(R.string.acc_more))
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.title_sub_update)) },
+                                onClick = {
+                                    showMenu = false
+                                    onSubUpdate(null)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.title_sub_update_more)) },
+                                onClick = {
+                                    showMenu = false
+                                    showUpdateDialog = true
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -144,7 +171,7 @@ fun SubSettingScreen(
                                 Text(text = subCache.subscription.remarks, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (subCache.subscription.url.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Text(text = subCache.subscription.url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(text = subCache.subscription.url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(text = Utils.formatTimestamp(subCache.subscription.lastUpdated), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -152,6 +179,9 @@ fun SubSettingScreen(
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
                                 Row {
                                     if (subCache.subscription.url.isNotEmpty()) {
+                                        IconButton(onClick = { onSubUpdate(subCache.guid) }) {
+                                            Icon(painter = painterResource(R.drawable.ic_restore_24dp), contentDescription = stringResource(R.string.title_sub_update))
+                                        }
                                         IconButton(onClick = { shareTarget = Pair(subCache.guid, subCache.subscription.url) }) {
                                             Icon(painter = painterResource(R.drawable.ic_share_24dp), contentDescription = stringResource(R.string.acc_share_subscription))
                                         }
@@ -174,17 +204,19 @@ fun SubSettingScreen(
                                         Icon(painter = painterResource(R.drawable.ic_delete_24dp), contentDescription = stringResource(R.string.acc_delete))
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Switch(
-                                    checked = subCache.subscription.enabled,
-                                    onCheckedChange = {
-                                        val updated = subCache.subscription.copy()
-                                        updated.enabled = it
-                                        viewModel.update(subCache.guid, updated)
-                                    },
-                                    modifier = Modifier.scale(0.7f),
-                                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onSecondary, checkedTrackColor = MaterialTheme.colorScheme.secondary)
-                                )
+                                if (subCache.subscription.url.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Switch(
+                                        checked = subCache.subscription.enabled,
+                                        onCheckedChange = {
+                                            val updated = subCache.subscription.copy()
+                                            updated.enabled = it
+                                            viewModel.update(subCache.guid, updated)
+                                        },
+                                        modifier = Modifier.scale(0.7f),
+                                        colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onSecondary, checkedTrackColor = MaterialTheme.colorScheme.secondary)
+                                    )
+                                }
                             }
                         }
                     }
@@ -220,6 +252,12 @@ fun SubSettingScreen(
             onDismiss = { removeTarget = null }
         )
     }
-    if (showUpdateDialog) UpdateSubscriptionDialog(onDismiss = { showUpdateDialog = false }, onConfirm = onSubUpdate)
+    if (showUpdateDialog) {
+        SubscriptionUpdateDialog(
+            subscriptions = viewModel.getUpdatableSubscriptions(),
+            onUpdate = { subIds -> viewModel.updateSubscriptionsMore(subIds) },
+            onDismiss = { showUpdateDialog = false }
+        )
+    }
 }
 

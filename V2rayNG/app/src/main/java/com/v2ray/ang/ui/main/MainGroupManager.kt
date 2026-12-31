@@ -75,7 +75,9 @@ internal class MainGroupManager(
         val loadMutex = groupLoadMutexes.computeIfAbsent(groupId) { Mutex() }
         return loadMutex.withLock {
             if (!forceRefresh) {
-                cacheMutex.withLock { groupDataCache[groupId]?.let { return@withLock it } }
+                // A cache hit returns from the load mutex, not from the cache mutex (upstream `15811812`).
+                val cached = cacheMutex.withLock { groupDataCache[groupId] }
+                if (cached != null) return@withLock cached
             }
             val servers = buildServersCache(dataSource.getServerGuidList(groupId))
             currentCoroutineContext().ensureActive()
@@ -130,6 +132,25 @@ internal class MainGroupManager(
     fun cancelPreload() {
         preloadJob?.cancel()
         preloadJob = null
+    }
+
+    /**
+     * Reorder the cached profiles of [groupId] to [guids] and drop the cached All group, whose
+     * order is the concatenation of the subscription lists (upstream `15811812`). The All group
+     * waits for its in-flight load before the old order is removed.
+     */
+    suspend fun applyMovedOrder(groupId: String, guids: List<String>) {
+        cacheMutex.withLock {
+            val cached = groupDataCache[groupId]?.associateBy { it.guid } ?: return@withLock
+            if (guids.size == cached.size && guids.all(cached::containsKey)) {
+                groupDataCache[groupId] = guids.map(cached::getValue)
+            }
+        }
+        if (groupId.isNotEmpty()) {
+            groupLoadMutexes[""]?.withLock {
+                cacheMutex.withLock { groupDataCache.remove("") }
+            }
+        }
     }
 
     private fun radialPreloadOrder(groups: List<GroupMapItem>, selectedIndex: Int): List<String> {

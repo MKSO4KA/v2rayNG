@@ -1483,3 +1483,281 @@ remarks.joinToString(" -> ")` для `ConfigType == 102` — без самого
   грепы запретов 0 (**260** добавленных строк).
 - Тулчейн/версия приложения (`769` / `2.4.9`) не менялись; устройство `ca8fcf7` не трогалось; на
   устройстве партия **не проверялась** (этап 3, отчёт 90).
+
+## Партия 8 (T12-8 подписки, партия B)
+
+Ветка `clean-core-upstream-20261230` @ `0d82be74`; всё перенесено **вручную** в наши файлы
+(у апстрима `ui/mobile/**` = наш `ui/**`, `vm/**` у нас нет). Изменения — **в рабочем дереве, не
+закоммичены**. Апстрим-база: `refs/remotes/upstream/master` = `49a17b3d`. Подписки — ядро продукта
+(SP-1/F4): `AngSubscriptionUpdater.fetchRawContentWithCascade` (мимикрия, каскад, `captureUsageInfo`
+партии 7), `SubParseTelemetry` (строка `📋 [Sub] …`), `AngConfigBatchImporter`, `GistSyncManager`,
+`SmartPoolManager` (`scope`/`normalizeTargetSubId`), `SmartPoolSubUpdateSharedState` не тронуты.
+
+### 14.1. По каждому SHA партии B
+
+**`30431ec2` «Share subscription update dialog and logic»** (общий диалог и логика обновления)
+
+- Новый `ui/subscription/SubscriptionUpdateViewModel.kt` (у апстрима `vm/SubscriptionUpdateViewModel.kt`)
+  — единственное место логики обновления подписки:
+  - `getUpdatableSubscriptions()` — `MmkvManager.decodeSubscriptions().filter { enabled && url.isNotEmpty() }`;
+  - `updateSubscriptionsOnly(subId, onLoadingStateChanged, onUpdated)` — `launchLoading`, тост по
+    результату (`title_update_subscription_no_subscription` / `plurals.title_update_config_count` /
+    `title_update_subscription_result`), `LogUtil.e` + `toastError(toast_failure)` на исключении,
+    `Dispatchers.IO`; при `subId != null` ищет подписку и зовёт `AngConfigManager.updateConfigViaSub(subCache)`,
+    иначе `updateConfigViaSubAll()`;
+  - `updateSubscriptionsMore(subIds, onUpdated)` — фоновая задача через `MessageHelper.sendMsg2SubscriptionService`
+    (`MSG_SUB_UPDATE_START`), `SettingsChangeManager.makeSetupGroupTab()`, тост `subscription_updater_job_tips`.
+- Новый `ui/subscription/SubscriptionUpdateDialog.kt` (у апстрима `ui/mobile/compose/SubscriptionUpdateDialog.kt`)
+  — один диалог для экрана подписок и главного экрана: список подписок с переключателями (по умолчанию
+  выбраны все, `LazyColumn` высотой до 160.dp), ниже 4 прежних переключателя
+  (`PREF_UPDATE_SUBSCRIPTION`, `PREF_AUTO_TEST_AFTER_UPDATE_SUBSCRIPTION`,
+  `PREF_AUTO_REMOVE_INVALID_AFTER_TEST`, `PREF_AUTO_SORT_AFTER_TEST`), OK запускает `onUpdate(selectedSubIds)`.
+  Компактная строка `SubscriptionSwitchItem` — на `Modifier.dpadFocusable(role = Role.Switch)` (наш
+  пультовый стек, как в `SettingsItem.kt`), а не на голом `clickable` апстрима.
+  Из `ui/subscription/SubSettingDialogs.kt` удалён прежний `UpdateSubscriptionDialog` (остались
+  `SubscriptionShareAction`/`SubscriptionDeleteTarget`).
+- `ui/base/BaseViewModel.kt`: `+fun setLoading(loading: Boolean)` (у апстрима `vm/BaseViewModel.kt`) —
+  экран-владелец показывает `isLoading` из колбэка обновления.
+- `ui/subscription/SubscriptionsViewModel.kt`: три прежних метода (`updateSubscriptions()`,
+  `updateSubscriptionsOnly()`, `updateSubscriptionsMore()`) заменены делегированием общему VM
+  (`getUpdatableSubscriptions()`, `updateSubscriptionsOnly(subId)`, `updateSubscriptionsMore(subIds)`),
+  дублирующий код удалён.
+- **Отклонение (осознанное):** у апстрима диалог берёт `updateViewModel: SubscriptionUpdateViewModel = viewModel()`
+  и для этого в `app/build.gradle.kts` добавлена зависимость `lifecycle.viewmodel.compose`. Новых
+  зависимостей мы не добавляем, поэтому диалог без собственного ViewModel: он получает
+  `subscriptions: List<SubscriptionCache>` и `onUpdate: (List<String>) -> Unit` от экрана, а экран зовёт
+  свой VM (`viewModel.updateSubscriptionsMore(subIds)` / `mainViewModel.updateSubscriptionsMore(subIds)`).
+  Побочный плюс: перезагрузка списка после фонового обновления идёт через `onUpdated = { reload() }`
+  экрана подписок, как у апстрима.
+- **Отклонение:** в апстриме `SubscriptionUpdateViewModel.updateSubscriptions(...)` (диспетчер
+  «авто-тест → фон, иначе локально») существовал только между `30431ec2` и `10a9843d` и был удалён
+  самим `10a9843d`; переносим конечное состояние апстрима (см. 14.1 `10a9843d`).
+
+**`10a9843d` «Add advanced subscription update options»** (быстрое обновление vs «ещё»)
+
+- `ui/subscription/SubSettingActivity.kt`: кнопка `ic_restore_24dp` в топбаре заменена на меню
+  `ic_more_vert_24dp` (`acc_more`) с двумя пунктами — `title_sub_update` (быстрое обновление всех:
+  `onSubUpdate(null)`) и `title_sub_update_more` (диалог). `onSubUpdate` стал `(String?) -> Unit`.
+  Диалог вызывается как `SubscriptionUpdateDialog(viewModel.getUpdatableSubscriptions(), { viewModel.updateSubscriptionsMore(it) }, …)`.
+- `ui/main/MainImportMenu.kt`: `MainMoreMenuAction.UpdateSubscriptionsMore(R.string.title_sub_update_more)`
+  (в конце списка, как у апстрима). TV-меню (`TvMainTopBar`) у нас нет — правки `tv/**` н/п.
+- `ui/main/MainScreen.kt`: `showSubscriptionUpdateDialog`, пункт меню открывает диалог;
+  `SubscriptionUpdateDialog(mainViewModel.getUpdatableSubscriptions(), { mainViewModel.updateSubscriptionsMore(it) }, …)`;
+  диалог добавлен в `hasOverlay` (BACK/фокус, как у остальных диалогов экрана).
+- `ui/main/MainViewModel.kt`: `MainAction.UpdateSubscriptions -> updateSubscriptionsOnly(uiState.value.selectedGroupId.ifEmpty { null })`
+  (быстрое обновление выбранной группы или всех при выбранной группе «Все»); удалён прежний путь
+  `actionHandler.updateSubs` → `MainServerOperations.updateSubscriptions`.
+- Строки: `title_sub_update_more` (en: «Update subscription (More)», ru: «Обновить подписку (ещё)») и
+  сокращённые `summary_pref_auto_test_after_update_subscription` / `summary_pref_auto_remove_invalid_after_test`
+  — **только en+ru**, как и в партиях 1–7; у апстрима в этом же коммите те же строки переведены в
+  9 локалей, наши `values-ar/bn/bqi-rIR/fa/vi/zh-rCN/zh-rTW` оставлены со старым текстом summary
+  (`ExtraTranslation`/`MissingTranslation` в линте отключены; см. 14.5).
+- **Не переносилось:** `app/build.gradle.kts`/`gradle/libs.versions.toml` (`lifecycle.viewmodel.compose` —
+  новая зависимость, см. выше), `MainImportMenuTest` (у нас нет теста TV-меню — правка теста н/п),
+  `res/values-*` прочих локалей (см. выше).
+
+**`a947749b` «Add per-subscription refresh button»** (кнопка обновления у подписки)
+
+- `ui/subscription/SubSettingActivity.kt`: в строке подписки с непустым URL — `IconButton` перед
+  кнопкой «поделиться»: `onSubUpdate(subCache.guid)` (обновляется только эта подписка);
+  `url` показывается в 2 строки (`maxLines = 2`); переключатель `enabled` скрыт у подписки без URL
+  (у апстрима в этом же коммите). `SubSettingActivity.ScreenContent`: `onSubUpdate = { subId -> viewModel.updateSubscriptionsOnly(subId) }`.
+- **Отклонение:** иконка кнопки — `ic_restore_24dp` (та же, что была у общей кнопки обновления), а не
+  `ic_refresh_24dp`: иконки `ic_refresh_24dp`/`ic_stopwatch_24dp` откачены в партии 1 (отчёт 89 §2.3/D3) и
+  возвращаются в партии C; `contentDescription` — `title_sub_update`.
+
+**`4d4cb71a` «Handle subscription updates in MainViewModel»** + **`bb59a71c` «refresh main list after updating subscriptions»**
+
+- В апстриме `4d4cb71a` вернул обновление в `MainViewModel.importConfigViaSub`, а `10a9843d` снова его
+  убрал в общий VM — портируем **конечное** состояние `10a9843d` + смысл `4d4cb71a`:
+  `ui/main/MainViewModel.kt` получил `getUpdatableSubscriptions()`, `updateSubscriptionsOnly(subId)`
+  (лоадер через `setLoading`, тосты из общего VM, затем `SmartPoolManager.onProxiesUpdated(selectedGroupId)`
+  → `setupGroupTab(forceRefresh = true)` → `refreshSelectedGuid()`) и `updateSubscriptionsMore(subIds)`
+  (после запуска фоновой задачи — `setupGroupTab(forceRefresh = true)` + `refreshSelectedGuid()`).
+- **`bb59a71c`:** `if (result.configCount > 0) SettingsChangeManager.makeSetupGroupTab()` — внутри общего
+  `SubscriptionUpdateViewModel.updateSubscriptionsOnly`, т.е. работает и с экрана подписок, и с главного.
+- `MainActionHandler.updateSubs`, `MainServerOperations.updateSubscriptions`, а за ними
+  `MainDataSource.getSubscriptionItem/updateConfigViaSubAll/updateConfigViaSub` (+ их реализации в
+  `MainRepository`) удалены как дубль общего пути; тест-фейк `MainServerOperationsTest` подтянут.
+- **Отклонение:** `MainAction.UpdateGroupSubscription`/`MainAction.CancelTesting` из апстримного
+  `4d4cb71a` у нас не заводились: `CancelTesting` у нас есть и используется, `UpdateGroupSubscription` не
+  нужен (быстрое обновление берёт `selectedGroupId`). `SmartPoolManager.onProxiesUpdated(...)` (SP-1/F4)
+  сохранён в обеих точках обновления — у апстрима его нет.
+
+**`4395e2d1` «Refresh group tabs after subscription updates»**
+
+- `AppConfig.kt`: `MSG_SUB_UPDATE_FINISH = 82`.
+- `service/SubscriptionUpdateService.kt`: в `finally` последней задачи (когда `runningTasks == 0` и
+  `activeWorkers` пуст) — `MessageHelper.sendMsg2UI(this, MSG_SUB_UPDATE_FINISH, "")` перед
+  `stopForeground/stopSelf`.
+- `ui/main/MainServiceEvent.kt`: `data object SubUpdateFinish`; `ui/main/MainRepository.kt`: маппинг
+  `MSG_SUB_UPDATE_FINISH -> MainServiceEvent.SubUpdateFinish`; `ui/main/MainViewModel.kt`:
+  `MainServiceEvent.SubUpdateFinish -> onSubscriptionUpdateFinished()` =
+  `SmartPoolManager.onProxiesUpdated(selectedGroupId)` → `setupGroupTab(forceRefresh = true)` → `refreshSelectedGuid()`.
+- Так как рассылка идёт в `BROADCAST_ACTION_ACTIVITY` (`MessageHelper.sendMsg2UI`), обновление
+  подхватывается и после фонового/периодического обновления подписок, не начатого с экрана.
+
+**`15811812` «Reuse cached profiles when switching subscription groups»**
+
+- `ui/main/MainGroupManager.kt` (`loadGroup`): кэш-хит возвращается из мьютекса загрузки, а не из
+  мьютекса кэша (`val cached = cacheMutex.withLock { groupDataCache[groupId] }; if (cached != null) return@withLock cached`).
+- `ui/main/MainGroupManager.kt`: новый `applyMovedOrder(groupId, guids)` — переставляет закэшированные
+  профили группы в новый порядок и (для группы подписки) дожидается незавершённой загрузки группы «Все»
+  и сбрасывает её кэш (`groupLoadMutexes[""]?.withLock { cacheMutex.withLock { groupDataCache.remove("") } }`),
+  потому что порядок «Все» — конкатенация списков подписок. Вызывается из
+  `MainViewModel.moveServer` после `dataSource.encodeServerList` (у нас нет отдельного
+  `MainAction.MoveServer` с очередью сохранений — адаптация к нашему `moveServer`).
+- `ui/main/MainViewModel.kt`: `onTestsFinished(requestId, cancelled)` — `MeasureConfigCancelled` теперь
+  идёт через него (снимает `bulk`, при `cancelled` сбрасывает `testCoordinator.cancelPendingTestResults()`,
+  `resetTestStatus()`, чистит кэш групп и `setupGroupTab(forceRefresh = true)`); `MeasureConfigFinish`
+  использует тот же `onTestsFinished`. Смысл апстрима сохранён: результаты, которые сервис сохранил до
+  следующего флаша UI, видны в обоих представлениях.
+- **Адаптация:** `reloadAllGroups(...)` апстрима у нас не нужен — после `clearCache()` каждая группа
+  перечитывается из хранилища при следующем показе, а `setupGroupTab(true)` обновляет выбранную группу
+  и табы.
+
+**`1d28f586` «Add post-test cleanup and sorting switches»**
+
+- `ui/settings/SettingsCoreAdvancedGroups.kt` (`AdvancedSettingsGroup`, наш «Расширенные»):
+  `SettingsSwitchItem` для `PREF_AUTO_REMOVE_INVALID_AFTER_TEST` и `PREF_AUTO_SORT_AFTER_TEST` с уже
+  существующими строками `title_pref_auto_*`/`summary_pref_auto_*` (у апстрима они добавлены в конец
+  того же блока «Advanced»; у нас нет `ipApiUrl`/`realPingConcurrency`, блок короче).
+
+### 14.2. Кандидаты `904c9ace`, `35976757` — **не взяты** (переносятся дальше)
+
+- `904c9ace` «Find imported profiles in the Default group (#6443)» — правка `locateProfileGroupId` в
+  апстримном `MainViewModel` (поиск группы импортированного профиля, когда он попал в группу по
+  умолчанию). В нашем `MainViewModel.triggerLocateSelectedServer` этой логики нет (группа берётся из
+  `profile.subscriptionId` и проверяется по `_uiState.value.groups`), а апстримный метод появился в
+  другом коде локации (у нас `MainAction.LocateSelectedServer` + `locateTarget`). Перенос — отдельной
+  правкой вместе с проверкой локации на устройстве.
+- `35976757` «fix(import): refresh Main after external imports complete (#6440)» — `UrlSchemeActivity` +
+  `MainActivity.onNewIntent`: частично уже закрыто партией 7 (перенос `9c71c260` по смыслу:
+  `EXTRA_REFRESH_AFTER_IMPORT`, `onNewIntent` → `MainAction.RefreshGroups`, `requestMainListRefresh()`).
+  Хвост `35976757` (перестройка `UrlSchemeActivity` на общий импорт-хелпер, 84 строки дифа) не
+  переносился: у нас `UrlSchemeActivity` уже устроен иначе (`NonCancellable`, `requestMainListRefresh`).
+
+### 14.3. Тесты
+
+| Файл | SHA | Что проверяет | Тестов |
+|---|---|---|---|
+| `test/.../ui/main/MainGroupManagerCacheTest.kt` (новый) | `15811812` | кэш-хит `loadGroup` не декодирует профили повторно; `forceRefresh` пересобирает кэш; `applyMovedOrder` применяет новый порядок к кэшу группы, сбрасывает кэш «Все» и не создаёт кэш отсутствующей группы | +5 |
+| `test/.../ui/main/MainServerOperationsTest.kt` | `4d4cb71a` | фейк `MainDataSource` приведён к интерфейсу без `getSubscriptionItem`/`updateConfigViaSub*` (2 прежних теста без изменений) | 0 (правка фейка) |
+
+Новых тестов на UI-часть нет по правилам UI-гейда (Compose-семантика/фокус проверяются на устройстве):
+выбор подписок в диалоге и пункты меню — `НЕ ПРОВЕРЕНО` (этап 3), `MainViewModel`/`SubscriptionsViewModel`
+делегируют в общий VM без собственной логики (JVM-тест на `SubscriptionUpdateViewModel` требует
+Android `Application` + тосты/`localizedContext`, как и у апстрима тестов нет). Проверка
+`getUpdatableSubscriptions()`/`updateSubscriptionsMore()` остаётся на этап 3 (руками: экран подписок →
+меню → «Обновить подписку (ещё)»).
+
+### 14.4. Числа (из артефактов)
+
+- **UNIT** `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` = **141 набор / 865 тестов /
+  0 failures / 0 errors / 1 skipped** (BUILD SUCCESSFUL 18m34s; XML
+  `app/build/test-results/testFdroidDebugUnitTest` от 08:23:19 local; было 140/860/0/0/1, **+1 набор,
+  +5 тестов** — `MainGroupManagerCacheTest`). Прогон повторён после правок линта.
+- **Линт** `:app:lintFdroidDebug` = BUILD SUCCESSFUL 6m17s: `app/build/reports/lint-results-fdroidDebug.txt`
+  (08:03:05 local) — **0 errors / 287 warnings / 2 hints** (порог 287 соблюдён). Первый прогон партии 8
+  дал **289** warnings (+2): `ModifierParameter` в новом `SubscriptionUpdateDialog.kt`
+  (`SubscriptionSwitchItem`: `modifier` переставлен первым необязательным параметром) и новый
+  `UnusedResources` для `acc_update_subscriptions` (строка осталась без потребителя после переноса
+  кнопки в меню `ic_more_vert_24dp`: удалена из `values/strings.xml` и 8 локалей — `values-ar`, `-bn`,
+  `-bqi-rIR`, `-fa`, `-ru`, `-vi`, `-zh-rCN`, `-zh-rTW`; у апстрима строка тоже никем не используется,
+  но у них другой бейзлайн линта). Новых `UnusedResources`/ошибок по нашим файлам в итоговом
+  отчёте нет.
+- **APK** `:app:assembleFdroidDebug :app:assembleTvDebug` = BUILD SUCCESSFUL 4m05s (версия `2.4.9`):
+  - fdroid: `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` — **34 214 861 Б**, 08:25:45 local, `versionCode`
+    **5076901** (`output-metadata.json`: universal 5076900, arm64-v8a 5076901, armeabi-v7a 5076902,
+    x86_64 5076903, x86 5076904; universal 79 642 642 Б);
+  - tv: `v2rayNG_2.4.9_arm64-v8a.apk` — **34 214 781 Б**, 08:28:23 local, `versionCode` **4000769**
+    (все ABI; universal 79 642 566 Б).
+  - Размер fdroid-APK вернулся к уровню партии 6 (34 210 181 Б): паддинг упаковки ~523 КБ, который
+    наблюдался в партиях 5 и 7, — флейвор-зависимая разница содержимого, к коду партии отношения не
+    имеет.
+- **Грепы 7 запретов clean-core** по **653 добавленным строкам** (19 изменённых файлов `git diff -U0` +
+  3 новых файла): `POLICYGROUP|policyGroup`, `res/layout`, `Binding`, `BaseActivity`, `V2RayVpnService`,
+  `V2rayConfigManager`, `V2RayServiceManager`, `DIAG`, `\.protect\(`, `println\(` — **0** попаданий.
+- **Обвязка T10** `C:\Python314\python.exe -m unittest discover -s scripts\ui -p "test_app_ui.py"` =
+  **Ran 103 tests in 8.939s — OK** (`scripts/ui/**` не тронуты).
+
+### 14.5. Отклонения и решения
+
+- **Новая зависимость не добавлялась:** `lifecycle.viewmodel.compose` (нужна апстримному
+  `SubscriptionUpdateDialog` для `viewModel()`) в `app/build.gradle.kts` не вносилась — диалог получает
+  список и колбэк от экрана (см. 14.1 `30431ec2`).
+- **Иконка кнопки обновления подписки:** `ic_restore_24dp` вместо `ic_refresh_24dp` (иконка откачена в
+  партии 1, возвращается в партии C).
+- **Строки:** `title_sub_update_more` и сокращённые summary — только en+ru; остальные 7 локалей
+  сохраняют прежний текст summary и не получают новую строку (у апстрима переведены все).
+- **`acc_update_subscriptions` удалена** из всех 9 файлов строк (см. 14.4) — это единственное удаление
+  ресурса в партии; альтернатива (оставить строку с +1 warning) ломала порог 287.
+- **`SubscriptionsViewModel.updateSubscriptions()` удалён:** прежний диспетчер «авто-тест → фон, иначе
+  локально» заменён конечным поведением апстрима: пункт меню «Обновить подписку» всегда делает
+  локальное обновление (без авто-теста), а фоновая задача с тестом/чисткой/сортировкой запускается из
+  диалога «Обновить подписку (ещё)» по выбранным подпискам. Переключатель
+  `PREF_UPDATE_SUBSCRIPTION` теперь читает только `SubscriptionUpdateService` (как у апстрима).
+- **`MainAction.UpdateSubscriptions`:** теперь `updateSubscriptionsOnly(...)` без `actionHandler.updateSubs`
+  (удалён вместе с `MainServerOperations.updateSubscriptions`); тост результата — из общего VM
+  (`title_update_subscription_no_subscription` / `plurals.title_update_config_count` /
+  `title_update_subscription_result`), как у апстрима; прежний тост всегда был «result».
+- **`SmartPoolManager.onProxiesUpdated`** вызывается и после быстрого обновления, и по
+  `MSG_SUB_UPDATE_FINISH` — у апстрима аналога нет (наш SP-1/F4).
+- **`15811812`:** часть про `moveServerInGroup`/очередь сохранений у нас отсутствует; перенесено то,
+  что есть в нашем `moveServer` (`applyMovedOrder`), `reloadAllGroups` заменён на `setupGroupTab(true)`.
+
+### 14.6. Риски
+
+- **Фоновое обновление подписок:** цепочка `updateSubscriptionsMore` → `SubscriptionUpdateService` →
+  `MSG_SUB_UPDATE_FINISH` → `MainRepository` → `MainViewModel.onSubscriptionUpdateFinished` проверяется
+  только на устройстве (этап 3): остановка сервиса при `activeWorkers` непустом (тест-фаза) может
+  отложить `MSG_SUB_UPDATE_FINISH`, а `startForeground`/`stopSelf` идут в том же `finally`.
+- **`onSubscriptionUpdateFinished`** зовёт `SmartPoolManager.onProxiesUpdated` в основном потоке (как и
+  прежний `MainAction.UpdateSubscriptions` в `onResult`) — при обновлении всех подписок это
+  `differentialUpdate` + рекрутинг; поведение то же, что у прежнего пути, но проверить на устройстве
+  (SP-1: лидер/пул после обновления подписки).
+- **`getUpdatableSubscriptions()`/`getSubscriptions()`** читают MMKV в композиции диалога
+  (`remember`-вызов метода VM) — как у апстрима; при открытии диалога разово, не в цикле рекомпозиции.
+  Если список подписок меняется при открытом диалоге, он не обновится до переоткрытия (у апстрима то же).
+- **`MeasureConfigCancelled -> onTestsFinished(cancelled = true)`**: раньше на отмену только сбрасывался
+  статус; теперь снимается `bulk`, чистятся pending-результаты, кэш групп и `setupGroupTab(true)`. Это
+  поведение апстрима; проверить на устройстве отмену массового теста из уведомления/кнопкой (результаты
+  теста не должны теряться).
+- **`applyMovedOrder`** ждёт `groupLoadMutexes[""]` — если в этот момент идёт загрузка группы «Все»,
+  сохранение порядка ждёт её конца (в пределах одного `moveServer`); дедлока нет (мьютексы берутся в
+  порядке `loadMutex` → `cacheMutex`, как в `loadGroup`).
+- **Удаление `MainDataSource.getSubscriptionItem/updateConfigViaSub*`** меняет интерфейс —
+  сторонних реализаций, кроме `MainRepository` и тест-фейка, в дереве нет (грепом проверено).
+
+### 14.7. Что переносится дальше
+
+- **T12-8 партия C:** `b8d13bf5`/`f94e9978`/`591cc251`/`6e9dfe2a` — инфо-бокс (трафик/срок/поддержка) в
+  нашей Compose-карточке группы и в `SubSettingActivity` на уже готовых
+  `SubscriptionItem.usageInfo`/`GroupMapItem.usageInfo`; вернуть иконки `ic_refresh_24dp` (и перевести
+  на неё кнопку обновления подписки из `a947749b`) и `ic_stopwatch_24dp` (откачены в партии 1, отчёт 89
+  §2.3/D3).
+- Кандидаты партии B, не взятые сейчас: `904c9ace` (поиск импортированного профиля в группе по
+  умолчанию), `35976757` (хвост перестройки `UrlSchemeActivity`, частично закрыт партией 7); опционально
+  `eed5e2d7` (автоскролл после сортировки), `eedb287c` (редизайн табов групп — только если меняем наш
+  `MainGroupTab`).
+- Дальше по плану: **T12-9** (правила/DNS сверх U1, `6e3945ec` и др.) → **T12-10** (Base64
+  `acd876d0`/`c5d9141f`, Language; geo-ассеты — осознанный пропуск по правилу владельца) → **T12-11**
+  (`hev-socks5-tunnel` 2.18.0 → 2.21.0).
+
+### 14.8. Состояние для следующего агента
+
+- Изменения партии 8 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `0d82be74`): `M` 26 файлов — `AppConfig.kt`, `service/SubscriptionUpdateService.kt`,
+  `ui/base/BaseViewModel.kt`, `ui/main/{MainActionHandler,MainDataSource,MainGroupManager,MainImportMenu,MainRepository,MainScreen,MainServerOperations,MainServiceEvent,MainViewModel}.kt`,
+  `ui/settings/SettingsCoreAdvancedGroups.kt`,
+  `ui/subscription/{SubSettingActivity,SubSettingDialogs,SubscriptionsViewModel}.kt`,
+  `res/values{,-ar,-bn,-bqi-rIR,-fa,-ru,-vi,-zh-rCN,-zh-rTW}/strings.xml`,
+  `test/.../ui/main/MainServerOperationsTest.kt`; новые файлы — `ui/subscription/SubscriptionUpdateViewModel.kt`,
+  `ui/subscription/SubscriptionUpdateDialog.kt`, `test/.../ui/main/MainGroupManagerCacheTest.kt`; плюс
+  этот отчёт и `docs/state/t12.md`. Коммит и push — оркестратор.
+- Числа на этом состоянии: UNIT **141/865/0/0/1**; линт **0/287/2 hints**; APK fdroid arm64
+  34 214 861 Б (vc 5076901), tv arm64 34 214 781 Б (vc 4000769); `test_app_ui.py` **103 OK**; грепы
+  запретов 0 (**653** добавленных строк).
+- Тулчейн/версия приложения (`769` / `2.4.9`) не менялись; `scripts/ui/**`, `AndroidLibXrayLite/**`,
+  `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты не тронуты; устройство `ca8fcf7` не трогалось; на
+  устройстве партия **не проверялась** (этап 3, отчёт 90).

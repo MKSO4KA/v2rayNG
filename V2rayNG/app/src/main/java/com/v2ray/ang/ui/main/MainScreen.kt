@@ -35,6 +35,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.ui.compose.DpadBackController
 import com.v2ray.ang.ui.compose.LocalDarkTheme
 import com.v2ray.ang.ui.compose.QRCodeDialog
+import com.v2ray.ang.ui.subscription.SubscriptionUpdateDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -65,6 +66,7 @@ fun MainScreen(
     var showDelAllConfirm by remember { mutableStateOf(false) }
     var showDelDuplicateConfirm by remember { mutableStateOf(false) }
     var showDelInvalidConfirm by remember { mutableStateOf(false) }
+    var showSubscriptionUpdateDialog by remember { mutableStateOf(false) }
     var showRemoveConfirm by rememberSaveable(stateSaver = ServerDeleteTarget.Saver) {
         mutableStateOf<ServerDeleteTarget?>(null)
     }
@@ -86,7 +88,7 @@ fun MainScreen(
     val fabFocusRequester = remember { FocusRequester() }
     val hasOverlay = showSearch || showDelAllConfirm || showDelDuplicateConfirm ||
             showDelInvalidConfirm || showRemoveConfirm != null ||
-            shareTarget != null || shareQRCodeBitmap != null
+            shareTarget != null || shareQRCodeBitmap != null || showSubscriptionUpdateDialog
 
     // Single source of truth for BACK (remote/keyboard) and KEYCODE_BUTTON_B.
     SideEffect {
@@ -180,6 +182,13 @@ fun MainScreen(
     if (shareQRCodeBitmap != null) {
         QRCodeDialog(bitmap = shareQRCodeBitmap, onDismiss = { onAction(MainAction.DismissQRCodeDialog) })
     }
+    if (showSubscriptionUpdateDialog) {
+        SubscriptionUpdateDialog(
+            subscriptions = mainViewModel.getUpdatableSubscriptions(),
+            onUpdate = { subIds -> mainViewModel.updateSubscriptionsMore(subIds) },
+            onDismiss = { showSubscriptionUpdateDialog = false }
+        )
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -227,6 +236,7 @@ fun MainScreen(
                             MainMoreMenuAction.TestAll -> onAction(MainAction.TestAllServers)
                             MainMoreMenuAction.TestAllRealPing -> onAction(MainAction.TestRealAllServers)
                             MainMoreMenuAction.UpdateSubscriptions -> onAction(MainAction.UpdateSubscriptions)
+                            MainMoreMenuAction.UpdateSubscriptionsMore -> showSubscriptionUpdateDialog = true
                         }
                     }
                 )

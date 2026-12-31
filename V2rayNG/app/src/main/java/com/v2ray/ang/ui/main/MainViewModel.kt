@@ -15,6 +15,7 @@ import com.v2ray.ang.extension.matchesPattern
 import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.smartpool.SmartPoolManager
 import com.v2ray.ang.ui.base.BaseViewModel
+import com.v2ray.ang.ui.subscription.SubscriptionUpdateViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +40,7 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
     private val operations = MainServerOperations(dataSource)
     private val actionHandler = MainActionHandler(dataSource, groupManager, operations, ioDispatcher)
     private val testCoordinator = MainTestCoordinator(dataSource, groupManager, viewModelScope, ioDispatcher)
+    private val subscriptionUpdates by lazy { SubscriptionUpdateViewModel(app) }
 
     private val _uiState = MutableStateFlow(MainUiState(selectedGroupId = dataSource.getSelectedSubscriptionId(), selectedGuid = dataSource.getSelectServer(), confirmRemove = dataSource.getConfirmRemove(), doubleColumnDisplay = dataSource.getDoubleColumnDisplay()))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -61,8 +63,13 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
                     is MainServiceEvent.MeasureDelayResult -> if (uiState.value.isRunning && testCoordinator.testRequests.completeCurrent(event.requestId)) _uiState.update { it.copy(isTesting = testCoordinator.isTesting, status = MainStatus.ConnectionTest(event.result)) }
                     is MainServiceEvent.MeasureConfigSuccess -> testCoordinator.testRequests.bulk?.takeIf { it.id == event.requestId }?.let { testCoordinator.queueTestResult(event.result, it) }
                     is MainServiceEvent.MeasureConfigNotify -> if (event.requestId == testCoordinator.testRequests.bulk?.id) _uiState.update { it.copy(status = MainStatus.TestProgress(event.progress)) }
-                    is MainServiceEvent.MeasureConfigFinish -> testCoordinator.scheduleFinish(event.requestId) { resetTestStatus(); viewModelScope.launch(ioDispatcher) { groupManager.clearCache(); setupGroupTab(true) } }
-                    is MainServiceEvent.MeasureDelayCancelled, is MainServiceEvent.MeasureConfigCancelled -> resetTestStatus()
+                    is MainServiceEvent.MeasureConfigFinish -> testCoordinator.scheduleFinish(event.requestId) { onTestsFinished(it) }
+                    is MainServiceEvent.MeasureConfigCancelled -> {
+                        onTestsFinished(event.requestId, cancelled = true)
+                        resetTestStatus()
+                    }
+                    is MainServiceEvent.MeasureDelayCancelled -> resetTestStatus()
+                    MainServiceEvent.SubUpdateFinish -> onSubscriptionUpdateFinished()
                 }
             }
         }
@@ -71,6 +78,44 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
 
     internal fun serverGroupState(groupId: String): StateFlow<ServerGroupUiState> = groupManager.serverGroupState(groupId)
     fun getSubscriptions(): List<SubscriptionCache> = groupManager.getSubscriptions()
+
+    /** Subscriptions the update dialog offers: enabled and having a URL. */
+    fun getUpdatableSubscriptions(): List<SubscriptionCache> = subscriptionUpdates.getUpdatableSubscriptions()
+
+    /**
+     * Quick update of the selected subscription (or of every subscription when the All group is
+     * selected) on this side of the service: loading state, result toast and the group refresh
+     * (upstream `4d4cb71a`, `10a9843d`).
+     */
+    fun updateSubscriptionsOnly(subId: String? = null) {
+        subscriptionUpdates.updateSubscriptionsOnly(
+            subId = subId,
+            onLoadingStateChanged = { loading -> setLoading(loading) },
+            onUpdated = {
+                SmartPoolManager.onProxiesUpdated(uiState.value.selectedGroupId)
+                setupGroupTab(forceRefresh = true)
+                refreshSelectedGuid()
+            }
+        )
+    }
+
+    /** Background update of the subscriptions the update dialog selected; the service reports the end. */
+    fun updateSubscriptionsMore(subIds: List<String>?) {
+        subscriptionUpdates.updateSubscriptionsMore(
+            subIds = subIds,
+            onUpdated = {
+                setupGroupTab(forceRefresh = true)
+                refreshSelectedGuid()
+            }
+        )
+    }
+
+    /** The background subscription update finished: the profiles of every group changed. */
+    private fun onSubscriptionUpdateFinished() {
+        SmartPoolManager.onProxiesUpdated(uiState.value.selectedGroupId)
+        setupGroupTab(forceRefresh = true)
+        refreshSelectedGuid()
+    }
 
     internal fun formatStatus(status: MainStatus): String = when (status) {
         MainStatus.Disconnected -> dataSource.getString(R.string.connection_not_connected)
@@ -125,13 +170,7 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
             MainAction.RemoveDuplicateServers -> launchLoading { actionHandler.removeDuplicate(uiState.value.selectedGroupId) { setupGroupTab(true) } }
             MainAction.RemoveInvalidServers -> launchLoading { actionHandler.removeInvalid(uiState.value.selectedGroupId) { setupGroupTab(true) } }
             MainAction.SortByTestResults -> launchLoading { actionHandler.sortServers(uiState.value.selectedGroupId) { setupGroupTab(true) } }
-            MainAction.UpdateSubscriptions -> launchLoading {
-                actionHandler.updateSubs(uiState.value.selectedGroupId) { msg, refresh ->
-                    SmartPoolManager.onProxiesUpdated(uiState.value.selectedGroupId)
-                    toast(msg)
-                    if (refresh) setupGroupTab(true)
-                }
-            }
+            MainAction.UpdateSubscriptions -> updateSubscriptionsOnly(uiState.value.selectedGroupId.ifEmpty { null })
             is MainAction.SelectGroup -> subscriptionIdChanged(action.groupId)
             is MainAction.SelectServer -> updateSelectedGuid(action.guid)
             is MainAction.RemoveServer -> removeServerAndRefresh(action.guid)
@@ -222,7 +261,25 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
         if (!srvs.moveItem(from, to)) return
         val rows = state.rows.toMutableList().apply { moveItem(from, to) }
         groupManager.mutableServerGroupState(groupId).value = ServerGroupUiState(srvs, rows)
-        viewModelScope.launch(ioDispatcher) { dataSource.encodeServerList(srvs.map { it.guid }, groupId) }
+        viewModelScope.launch(ioDispatcher) {
+            val guids = srvs.map { it.guid }
+            dataSource.encodeServerList(guids, groupId)
+            groupManager.applyMovedOrder(groupId, guids)
+        }
+    }
+
+    /**
+     * Bulk test finished or cancelled (upstream `15811812`): the service may have saved results the
+     * UI has not flushed yet, so the pending results are dropped and the groups reload from storage.
+     */
+    private fun onTestsFinished(requestId: String, cancelled: Boolean = false) {
+        if (testCoordinator.testRequests.completeBulk(requestId) == null) return
+        if (cancelled) testCoordinator.cancelPendingTestResults()
+        resetTestStatus()
+        viewModelScope.launch(ioDispatcher) {
+            groupManager.clearCache()
+            setupGroupTab(forceRefresh = true)
+        }
     }
 
     private fun testAllRealPing(onlyTcp: Boolean) {

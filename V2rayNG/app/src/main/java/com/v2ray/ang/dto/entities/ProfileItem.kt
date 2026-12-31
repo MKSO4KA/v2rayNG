@@ -32,6 +32,8 @@ data class ProfileItem(
     var headerType: String? = null,
     var host: String? = null,
     var path: String? = null,
+    /* Upstream b17fd69d: MASQUE/WARP per-profile configuration. */
+    var headers: String? = null,
     var seed: String? = null,
     var kcpMtu: Int? = null,
     var kcpTti: Int? = null,
@@ -43,6 +45,10 @@ data class ProfileItem(
     var authority: String? = null,
     var xhttpMode: String? = null,
     var xhttpExtra: String? = null,
+    /* Upstream 9a60ca10: xdrive transport per-profile configuration. */
+    var xdriveService: String? = null,
+    var xdriveSecrets: String? = null,
+    var xdriveExtra: String? = null,
     var finalMask: String? = null,
 
     var security: String? = null,

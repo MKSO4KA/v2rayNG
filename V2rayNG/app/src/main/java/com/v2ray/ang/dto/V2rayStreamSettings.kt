@@ -20,6 +20,7 @@ data class StreamSettingsBean(
     var grpcSettings: GrpcSettingsBean? = null,
     var hysteriaSettings: HysteriaSettingsBean? = null,
     var xdriveSettings: XdriveSettingsBean? = null,
+    var masqueSettings: MasqueSettingsBean? = null,
     var finalmask: Any? = null,
     val dsSettings: Any? = null,
     var sockopt: SockoptBean? = null
@@ -152,19 +153,34 @@ data class StreamSettingsBean(
         var auth: String? = null
     )
 
-    /** Xray `xdriveSettings`: object storage transport (upstream `0969f2ad`). */
+    /**
+     * Xray `xdriveSettings`: object storage transport (upstream `0969f2ad`, extended by `9a60ca10`).
+     * Mirrors Xray-core `XDriveConfig` (infra/conf/transport_method.go). Every field is
+     * optional so that a user-supplied extra JSON object can be deserialized into it.
+     */
     data class XdriveSettingsBean(
-        var service: String,
-        var remoteFolder: String,
-        var secrets: List<String>,
-        var concurrency: Int? = null,
-        var flushIntervalMs: Int? = null,
-        var maxPollIntervalMs: Int? = null,
-        var eagerWindowMs: Int? = null,
+        var service: String? = null,
+        var remoteFolder: String? = null,
+        var secrets: List<String>? = null,
         var segmentBytes: Int? = null,
+        var flushIntervalMs: Int? = null,
         var pollIntervalMs: Int? = null,
+        var maxPollIntervalMs: Int? = null,
+        var sessionTtlSeconds: Int? = null,
+        var concurrency: Int? = null,
+        var eagerWindowMs: Int? = null,
+        var holeTimeoutMs: Int? = null,
+        var template: com.google.gson.JsonObject? = null,
+        var s3: S3Bean? = null,
         var xmux: XmuxSettingsBean? = null
     ) {
+        data class S3Bean(
+            var endpoint: String? = null,
+            var region: String? = null,
+            var bucket: String? = null,
+            var pathStyle: Boolean? = null
+        )
+
         data class XmuxSettingsBean(
             var maxConnections: Any? = null,
             var maxConcurrency: Any? = null,
@@ -172,6 +188,22 @@ data class StreamSettingsBean(
             var hMaxRequestTimes: Any? = null,
             var hMaxReusableSecs: Any? = null,
             var hKeepAlivePeriod: Any? = null
+        )
+    }
+
+    /** Xray `masqueSettings`: MASQUE (+WARP) transport (upstream `b17fd69d`). */
+    data class MasqueSettingsBean(
+        var host: String? = null,
+        var path: String? = null,
+        var user: String? = null,
+        var pass: String? = null,
+        var headers: Map<String, String>? = null,
+        var warp: WarpBean? = null
+    ) {
+        data class WarpBean(
+            var privateKey: String,
+            var publicKey: String,
+            var address: List<String>
         )
     }
 

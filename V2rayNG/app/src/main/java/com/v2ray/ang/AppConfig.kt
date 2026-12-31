@@ -155,6 +155,10 @@ object AppConfig {
     const val WIREGUARD_LOCAL_ADDRESS_V6 = "2606:4700:110:8f81:d551:a0:532e:a2b3/128"
     const val WIREGUARD_LOCAL_MTU = "1420"
     const val WIREGUARD_LOCAL_REMOTE_DNS = "1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
+    /* Upstream b17fd69d (MASQUE + WARP): defaults for a MASQUE profile. */
+    const val MASQUE_LOCAL_ADDRESS_V4 = "172.16.0.2/32"
+    const val MASQUE_LOCAL_ADDRESS_V6 = "2606:4700:110:8a36::2/128"
+    const val MASQUE_LOCAL_REMOTE_DNS = "1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
     const val LOOPBACK = "127.0.0.1"
     const val ALL_INTERFACES = "0.0.0.0"
 
@@ -207,6 +211,7 @@ object AppConfig {
     const val TUIC = "tuic://"
     const val HYSTERIA = "hysteria://"
     const val HYSTERIA2 = "hysteria2://"
+    const val MASQUE = "masque://"
     const val HY2 = "hy2://"
     const val V2RAYNFMTS = "v2rayn://"
 
@@ -245,6 +250,9 @@ object AppConfig {
     const val TLS = "tls"
     const val REALITY = "reality"
     const val HEADER_TYPE_HTTP = "http"
+
+    /** Default storage service of the Xray-core xdrive transport ("service" field). Upstream 9a60ca10. */
+    const val XDRIVE_SERVICE_GOOGLE_DRIVE = "google-drive"
 
     const val UNIDENTIFIED_PACKAGE = "__unknown_app__"
 

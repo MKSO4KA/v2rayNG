@@ -696,3 +696,227 @@ outbound JSON `1b45020c`) → **T12-7** (WireGuard-фичи, port-hopping/udphop
 - Тулчейн и версии библиотек не менялись; версия приложения — `769`/`2.4.9`.
 - Устройство `ca8fcf7` не тронуто, APK на него не ставились; в этом дереве mux-настройки живут только в
   редакторе профиля (VMESS/VLESS) и в `settings.multiplex` outbound.
+
+## Партия 4 (T12-5 xdrive + MASQUE)
+
+### 10.1. Что портировано — xdrive (апстрим `9a60ca10`, «Add xdrive transport support #6464»)
+
+Наше дерево = clean-core + 6 additive-файлов, у апстрима пути и раскладка другие: `StreamSettingsBean`
+живёт в `dto/V2rayStreamSettings.kt` (не в `dto/V2rayConfig.kt`), outbound-билдеры разнесены на
+`core/CoreOutboundBuilder.kt` + `CoreOutboundProtocolBuilder.kt` / `CoreOutboundTransportBuilder.kt` /
+`CoreOutboundTlsBuilder.kt`, редактор профиля — Compose в `ui/server/*` (у апстрима
+`ui/mobile/server/*`). Поэтому правки перенесены вручную по файлам.
+
+- `enums/NetworkType.kt`: `+MASQUE("masque")`, `+XDRIVE("xdrive")` (построчно; `QUIC` по-прежнему
+  закомментирован).
+- `AppConfig.kt`: `+XDRIVE_SERVICE_GOOGLE_DRIVE = "google-drive"`.
+- `dto/entities/ProfileItem.kt`: `+xdriveService: String?`, `+xdriveSecrets: String?`,
+  `+xdriveExtra: String?` (все nullable → старые профили MMKV/JSON читаются без миграции).
+- `dto/V2rayStreamSettings.kt` (у апстрима `dto/V2rayConfig.kt`): `XdriveSettingsBean` из
+  `0969f2ad` **приведён к форме `9a60ca10`** — все поля optional (`service`/`remoteFolder`/`secrets`
+  стали nullable, иначе extra-JSON не десериализовать), добавлены `segmentBytes`, `pollIntervalMs`,
+  `sessionTtlSeconds`, `holeTimeoutMs`, `template: JsonObject?`, `s3: S3Bean(endpoint, region, bucket,
+  pathStyle)`, `xmux: XmuxSettingsBean`; поле `StreamSettingsBean.xdriveSettings` уже было.
+- `core/CoreOutboundBuilder.kt`:
+  - `buildXdriveSettings(profileItem): StreamSettingsBean.XdriveSettingsBean?` — `xdriveExtra` →
+    `JsonUtil.fromJsonSafe(XdriveSettingsBean)` (невалидный JSON/не объект → `null`), затем
+    `xdriveService` (`trim`, пусто → `"google-drive"`, legacy-написание `"Google Drive"` → `"google-drive"`),
+    `path` → `remoteFolder`, `xdriveSecrets` → `split(",")` → `trim`/`filter`/`ifEmpty { null }`.
+  - `buildXdriveMux(maxInnerConns, xudpMaxInnerConns, xudpProxyUDP443, maxReuseTimes = null,
+    xudpMaxReuseTimes = null): OutboundBean.OutSettingsBean.MuxBean` — как у апстрима (наша схема
+    `settings.multiplex` из T12-4, а не старый `outbound.mux`): `maxInnerConns > 0` иначе
+    `DEFAULT_MUX_MAX_INNER_CONNS` (8), `xudpMaxInnerConns >= 0` иначе `DEFAULT_MUX_XUDP_MAX_INNER_CONNS`
+    (8), `xudpProxyUDP443` только `reject|allow` (пустое и `skip` → `null`), `maxReuseTimes`/
+    `xudpMaxReuseTimes >= 0`.
+  - `applyMuxSettings()`: **первая ветка — xdrive** — при `outbound.streamSettings?.network == xdrive`
+    `settings.multiplex = buildXdriveMux(...)` **всегда** (профильный `muxEnabled` на xdrive не влияет:
+    Xray-core не грузит xdrive-outbound без Mux); остальные протоколы/транспорты — как в партии 3.
+  - `createInitOutbound()`: `+EConfigType.MASQUE` в общий список (`protocol = "masque"`).
+- `core/CoreOutboundTransportBuilder.kt`: ветка `NetworkType.XDRIVE.type` →
+  `streamSettings.xdriveSettings = CoreOutboundBuilder.buildXdriveSettings(profileItem)`; при `null` —
+  `LogUtil.e(..., "Failed to build xdrive settings: extra is not a valid XDriveConfig JSON object")`.
+  SNI не вычисляется (xdrive ходит в хранилище, `host` игнорируется) — как у апстрима.
+- `core/CoreOutboundProtocolBuilder.kt` (`toOutboundVless`): `flow` обнуляется, если
+  `profileItem.network == NetworkType.XDRIVE.type` (Xray-core отвергает VLESS `flow` на xdrive);
+  для остальных транспортов `flow` не менялся.
+- `core/CoreConfigManager.kt` (`postProcessForSpeedtest`): **возвращён фильтр xdrive** —
+  `outbounds.filter { it.streamSettings?.network != NetworkType.XDRIVE.type }.forEach { it.settings?.multiplex = null }`
+  (latency-тест по-прежнему снимает mux, но у xdrive его сохраняет); `+import enums.NetworkType`.
+- UI Compose (`ui/server/*`):
+  - `ServerUiState.kt`: `+xdriveService/xdriveSecrets/xdriveExtra` (конструктор, `mutableStateOf`,
+    `fromProfileItem`, `toProfileItem`: пишутся только при `network == xdrive`, пустой сервис →
+    `"google-drive"`).
+  - `ServerCommonFields.kt`: `FieldOptions + xdriveServiceOptions`; `CommonNetworkFields`: для
+    `xdrive` — `FormDropdownField` сервиса (`R.array.xdrive_service`, подпись
+    `server_lab_xdrive_service`), **поле host скрыто** (как у апстрима), подпись поля path для xdrive —
+    `server_lab_xdrive_remote_folder`, добавлены поля `server_lab_xdrive_secrets` и
+    `server_lab_xdrive_extra`.
+  - `BaseServerActivity.kt`: `rememberFieldOptions()` → `xdriveServiceOptions =
+    stringArrayResource(R.array.xdrive_service).toList()`.
+- `res/values/arrays.xml`: `networks` += `xdrive`; новый `string-array xdrive_service`
+  (`google-drive`, `s3`, `template`, `local`, `translatable="false"`).
+- `res/values/strings.xml` + `res/values-ru/strings.xml`: 4 ключа xdrive (`server_lab_xdrive_service`,
+  `server_lab_xdrive_remote_folder`, `server_lab_xdrive_secrets`, `server_lab_xdrive_extra`) en+ru
+  (тексты апстримные).
+- Тесты: `test/.../core/CoreOutboundBuilderXdriveTest.kt` — 7 тестов из апстрима (`9a60ca10`) +
+  3 наших (см. §10.3).
+
+### 10.2. Что портировано — MASQUE/WARP (апстрим `b17fd69d`, «feat(profile): add MASQUE (+WARP) #6402»)
+
+- `enums/EConfigType.kt`: `+MASQUE(12, AppConfig.MASQUE)` — **без `POLICYGROUP`/`PROXYCHAIN`/
+  `CUSTOM_OUTBOUND`** (clean-core запрет; файл правился построчно, не копировался).
+- `enums/NetworkType.kt`: `+MASQUE("masque")`.
+- `AppConfig.kt`: `+MASQUE_LOCAL_ADDRESS_V4 = "172.16.0.2/32"`,
+  `+MASQUE_LOCAL_ADDRESS_V6 = "2606:4700:110:8a36::2/128"`, `+MASQUE_LOCAL_REMOTE_DNS`,
+  `+MASQUE = "masque://"`.
+- `dto/entities/ProfileItem.kt`: `+headers: String?` (JSON-объект заголовков MASQUE).
+- `dto/V2rayStreamSettings.kt`: `+StreamSettingsBean.masqueSettings: MasqueSettingsBean?` и сам
+  `MasqueSettingsBean(host, path, user, pass, headers: Map<String,String>?, warp: WarpBean)` +
+  `WarpBean(privateKey, publicKey, address: List<String>)` (у апстрима — в `dto/V2rayConfig.kt`).
+- `core/CoreOutboundProtocolBuilder.kt`: `toOutboundMasque(profileItem): OutboundBean?` —
+  `address = getServerAddress(...)`, `port`, `remoteDNS`; `localAddress`/`remoteDNS` делятся на IPv4/IPv6
+  по `PREF_IPV6_ENABLED`, дефолты — `MASQUE_LOCAL_ADDRESS_V4/V6` и `MASQUE_LOCAL_REMOTE_DNS`; `warp`
+  создаётся, когда задан `secretKey` или `publicKey`; `masqueSettings` = host/path/warp; `headers`
+  парсятся строго (объект со строковыми значениями, иначе `LogUtil.e` + `return null`); далее
+  `populateTransportSettings` → `populateTlsSettings` (TLS-only, `insecure = false`, `alpn` по умолчанию
+  `h3`, `fingerPrint` только при `alpn == "h2"`, `echConfigList = null`, `publicKey = null`).
+- `core/CoreOutboundBuilder.kt`: `convert()` → `EConfigType.MASQUE -> toOutboundMasque(profileItem)`;
+  `createInitOutbound()` уже отдаёт `streamSettings`, поэтому MASQUE проходит общий mux-фильтр
+  (не VLESS/VMESS → `multiplex = null`).
+- `fmt/MasqueFmt.kt` (**новый**, из drop-list партии 1): `parse()`/`toUri()` 1:1 с апстримом —
+  `masque://secret@host:port/?publickey=…&address=…&dns=…&alpn=…&host=…&path=…&headers=…`, пустой
+  query → `null`, `alpn` по умолчанию `h3`, допустимы только `h2`/`h3`, пустой fragment → remarks
+  `"none"`, `security = tls`, `network = masque`, `insecure = false`.
+- `handler/AngConfigBatchImporter.kt`: `EConfigType.MASQUE.protocolScheme to MasqueFmt::parse` (наш
+  парсер-реестр живёт здесь, у апстрима — в `AngConfigManager`); `handler/AngConfigShareManager.kt`:
+  `EConfigType.MASQUE -> MasqueFmt.toUri(config)`.
+- `handler/CertificateFingerprintManager.kt`: `fetchForManualFill()` — для MASQUE QUIC-запрос по ALPN
+  (`"h2" !in alpn || "h3" in alpn`), иначе TLS (как у апстрима); `isFetchable()` не менялся (MASQUE
+  всегда `security = tls`).
+- UI Compose: `ui/server/ServerMasqueActivity.kt` (**новый экран**): basic-поля + MASQUE-поля
+  (host, path, headers, remoteDNS с подсказкой, группа `WARP`: localAddress с подсказкой, privateKey,
+  publicKey, finalMask) + TLS-секция (SNI, fingerprint только при `alpn == h2`, ALPN `h2|h3`);
+  `validateProtocolConfig()` — строгая проверка `headers` (JSON-объект строк), `security = tls`,
+  `insecure = false`, `alpn` нормализуется к `h2|h3`.
+  `AndroidManifest.xml`: `<activity android:name=".ui.server.ServerMasqueActivity" …/>`;
+  `ui/main/MainActivity.kt`: MASQUE в `importManually()` и `editServer()`;
+  `ui/main/MainImportMenu.kt`: пункт `Masque` (`menu_item_import_config_manually_masque`).
+- `ui/server/ServerUiState.kt`: `+headers` (пишется только при `configType == MASQUE`), дефолты
+  `localAddress`/`remoteDNS` по `configType == MASQUE` (`MASQUE_LOCAL_*`), `isMasque` в `toProfileItem()`
+  (secretKey/publicKey/localAddress/remoteDNS — как у `wireguard`).
+- Строки en+ru: `server_lab_request_host_masque`, `server_lab_path_masque`,
+  `server_lab_masque_warp_settings`, `server_lab_masque_warp_private_key`,
+  `server_lab_masque_warp_public_key`, `menu_item_import_config_manually_masque`, а также
+  отсутствовавшие у нас `server_lab_local_address_hint` и `server_lab_remote_dns_hint` (нужны
+  `supportingText` экрана MASQUE).
+- Тесты: `test/.../fmt/MasqueFmtTest.kt` — **порт `MasqueFmtTest` из `37f3b516` 1:1** (7 тестов:
+  полный URI, дефолт `h3`, `h2`, отказ `h1`, пустой query, remarks `none`, round-trip).
+
+### 10.3. Тесты
+
+- `test/java/com/v2ray/ang/fmt/MasqueFmtTest.kt` — 7 (порт `37f3b516`).
+- `test/java/com/v2ray/ang/core/CoreOutboundBuilderXdriveTest.kt` — 10: 7 из `9a60ca10`
+  (dedicated-поля, extra+перекрытие, пустые поля/`google-drive`, невалидный extra, transport без SNI,
+  transport при невалидном extra, trim секретов) + 3 наших:
+  `xdriveMuxIsAlwaysEnabledAndCoercesRanges` (mux всегда включён, диапазоны: 0/отрицательные/`skip` →
+  дефолты/`null`), `xdriveOutboundKeepsMultiplexAndDropsVlessFlow` (полный `convert()`: `flow` снят,
+  `xdriveSettings` на месте, `multiplex` 8/8), `vlessFlowSurvivesOnOtherTransports` (tcp+vless flow не
+  тронут, mux не появился).
+- Итог набора: было 130 наборов / 814 тестов → стало 132 набора / 831 тест / 0 failures / 0 errors / 1 skipped (было 130/814; +2 набора, +17 тестов).
+- Поймано прогоном: (а) фикстура xdrive-теста без `server`/`serverPort` → `NumberFormatException` в
+  `convert()`; (б) `@BeforeAll`-глушилка `LogUtil.cachedMinPriority = Int.MAX_VALUE` (как в апстримном
+  тесте) **протекала** в `SmartPoolLogUtilHookTest` (4 падения) → добавлен `@AfterAll` с восстановлением
+  прежнего значения.
+
+### 10.4. Числа (из артефактов)
+
+- UNIT: `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` = **BUILD SUCCESSFUL**;
+  `app/build/test-results/testFdroidDebugUnitTest/*.xml` = **132 набора / 831 тест / 0 failures /
+  0 errors / 1 skipped** (порог ≥130/≥814 соблюдён; +2 набора, +17 тестов к партии 3).
+- Линт: **0 errors / 287 warnings / 2 hints** (BUILD SUCCESSFUL 18m25s; `app/build/reports/lint-results-fdroidDebug.txt`, файл 03:34:45).
+  Первый прогон дал 288 warnings: единственное новое — `UnusedResources`
+  `R.string.server_lab_xdrive_remote_folder` (`values/strings.xml:148`). Строка подключена по назначению —
+  как подпись поля path для xdrive в `ServerCommonFields.CommonNetworkFields` (как у апстрима в
+  `BaseServerActivity`), после чего линт вернулся к 287; других новых предупреждений нет.
+- APK: (BUILD SUCCESSFUL 6m56s) — `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` 34 209 397 Б, vc 5_076_901, файл 03:11:15; `v2rayNG_2.4.9_arm64-v8a.apk` (tv) 34 209 305 Б, vc 4_000_769, файл 03:14:19; остальные ABI: fdroid universal 79 637 178 Б, armeabi-v7a 34 981 637 Б, x86 35 980 729 Б, x86_64 35 510 511 Б; tv universal 79 637 090 Б, armeabi-v7a 34 981 545 Б, x86 35 980 641 Б, x86_64 35 510 423 Б.
+- Грепы 7 запретов clean-core по добавленным строкам изменённых/новых файлов (841 строка) = **0**.
+- `python -m unittest discover -s E:\v2rayNG\scripts\ui -p "test_app_ui.py"` = **103 OK**.
+
+### 10.5. Отклонения и решения
+
+- **D23. `EConfigType.MASQUE` = 12, не 11.** У апстрима `MASQUE(11, …)`, но слот 11 у нас занят
+  `SMART_POOL(11, "smartpool")` (clean-core). Взят следующий свободный — 12; значение используется
+  только в intent-extra и `fromInt()` (`ProfileItem.configType` — enum, Gson пишет имя), миграции не
+  требует. `POLICYGROUP`/`PROXYCHAIN`/`CUSTOM_OUTBOUND` из апстримного `EConfigType.kt` не добавлялись.
+- **D24. Экрана MASQUE — свой TLS-блок, без рефакторинга `CommonStreamSecurityFields`.** Апстрим в том
+  же коммите первым подкоммитом добавил в общий компонент параметры видимости
+  (`showSecuritySelector`/`showFingerprint`/`showAllowInsecure`/`showEchConfigList`). У нас
+  `CommonStreamSecurityFields(state, options, scope, buildProfileItem)` без флагов — менять общий
+  компонент ради одного экрана не стал: `ServerMasqueActivity` рисует SNI/fingerprint/ALPN сама.
+  Функционально то же (выбор security скрыт — всегда TLS, `allowInsecure` скрыт — всегда `false`,
+  fingerprint только при `h2`).
+- **D25. `toOutboundMasque` не мутирует `ProfileItem`.** Апстрим пишет в профиль
+  `network/security/insecure/alpn`; у нас (как `toOutboundHysteria2`, T5-4) используется локальная
+  копия `effective` — объект живёт в кэше профилей и в `SmartNodeState`.
+- **D26. JSON-валидация `xdriveExtra` при сохранении не добавлена.** У апстрима она в
+  `vm/ServerViewModel.kt` (пакета `vm/` у нас нет). У нас так же не валидируется `xhttpExtra`; невалидный
+  `xdriveExtra` даёт outbound без `xdriveSettings` + `LogUtil.e` (поведение апстримного билдера).
+- **D27. Share-ссылки xdrive не реализованы** — как и у апстрима: «xdrive has no official share-link
+  standard yet»; профиль настраивается в редакторе и живёт в полном JSON-конфиге. `V2rayNShareItem`
+  xdrive/MASQUE-полей не получил (апстрим их в этих коммитах не добавлял).
+- **D28. `ui/tv/**` пропущен** (апстримные `TvOutboundDraft`/`TvOutboundProtocolFields` — у нас
+  TV-редактора профилей нет вовсе).
+- **D29. `toUri()` MASQUE:** `getQueryDic()` в нашем `FmtBase` не знает `NetworkType.MASQUE` (уходит в
+  `else -> {}`), но `dicQuery["type"] = "masque"` пишется до `when` — round-trip проходит (тест
+  `masqueUriRoundTrip`).
+- **D30. Комментарии-маркеры** `/* Upstream … */` в DTO/коде — по стилю наших портов (партии 1–3).
+
+### 10.6. Риски
+
+- **Старые профили**: все новые поля nullable/с дефолтами — MMKV/JSON читаются как раньше; для
+  не-xdrive/не-MASQUE профилей JSON конфига побайтово прежний (Gson без `serializeNulls`).
+- **mux на xdrive**: `settings.multiplex` теперь пишется для xdrive **всегда** (в т.ч. когда
+  `muxEnabled` выключен) — это требование ядра (Xray-core не грузит xdrive-outbound без Mux).
+  В `postProcessForSpeedtest` mux у xdrive сохраняется. Ядро в нашем `libv2ray.aar` (`v26.12.22`)
+  xdrive умеет (`9a60ca10` шёл на v26.11.9); **на устройстве не проверялось**.
+- **`NetworkType.MASQUE` в `networks`-дропдауне не появился** (массив `networks` = транспорты
+  VLESS/VMESS; MASQUE задаётся типом профиля) — выбор «masque» в VLESS-редакторе невозможен, как и у
+  апстрима.
+- **`EConfigType.MASQUE` в `when`-выражениях без `else`**: проверены все места (`convert`, `editServer`,
+  `importManually`, `createInitOutbound`, `shareConfig`, `AngConfigBatchImporter`); `RealPingWorkerService`
+  / `SettingsMigrationHelper` / `SmartSubFetcher` трактуют MASQUE как обычный TLS-профиль.
+- **Линт**: 12 новых строковых ключей используются в Compose-экранах/меню — `UnusedResources` не
+  ожидается (см. §10.4); новых зависимостей/тулчейн не менялись.
+- **Откат**: `git revert` коммита партии (все изменения — в одном рабочем дереве, не закоммичены).
+
+### 10.7. Что переносится дальше
+
+Порядок не менялся (отчёт 88 §6.1, отчёт 89 §6/§9.6): **T12-6** (custom outbound JSON `1b45020c`;
+сюда же `CustomOutboundFmtTest`/`CustomFmtTest` из `37f3b516`) → **T12-7** (ядро/форматы: WireGuard-фичи
+`ffc96144`, port-hopping `3a2af091`/`e10fafe6`, `9ec203cb`, `9e09f9bd`, `8b3145d4`, `d4c3c796`,
+`8b4e966a`, `9c71c260`, `278d6ec7`, `600bb254`, подсказки WireGuard `fc926f52`/`e75dd93e`) → **T12-15**
+(JSON-дробные `fcacb9cf`) → **T12-8** (подписки, дробить на 3) → **T12-9** (правила/DNS) → **T12-10**
+(geo-ассеты, Base64/Language) → **T12-11** (`hev-socks5-tunnel` 2.18.0 → 2.21.0).
+Остаток по тестам форматов из `37f3b516`: `SocksFmtTest`, `TrojanFmtTest`, `VlessFmtTest`,
+`VmessFmtTest`, `WireguardFmtTest` — в T12-7/T12-10 (адаптировать под наши `fmt/*`).
+
+### 10.8. Состояние для следующего агента
+
+- Изменения партии 4 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `9a6a6895`): `M` — `V2rayNG/app/src/main/AndroidManifest.xml`, `AppConfig.kt`,
+  `core/CoreConfigManager.kt`, `core/CoreOutboundBuilder.kt`, `core/CoreOutboundProtocolBuilder.kt`,
+  `core/CoreOutboundTransportBuilder.kt`, `dto/V2rayStreamSettings.kt`, `dto/entities/ProfileItem.kt`,
+  `enums/EConfigType.kt`, `enums/NetworkType.kt`, `handler/AngConfigBatchImporter.kt`,
+  `handler/AngConfigShareManager.kt`, `handler/CertificateFingerprintManager.kt`,
+  `ui/main/MainActivity.kt`, `ui/main/MainImportMenu.kt`, `ui/server/BaseServerActivity.kt`,
+  `ui/server/ServerCommonFields.kt`, `ui/server/ServerUiState.kt`, `res/values/arrays.xml`,
+  `res/values/strings.xml`, `res/values-ru/strings.xml`; `??` — `fmt/MasqueFmt.kt`,
+  `ui/server/ServerMasqueActivity.kt`, `test/.../core/CoreOutboundBuilderXdriveTest.kt`,
+  `test/.../fmt/MasqueFmtTest.kt`; плюс этот отчёт и `docs/state/t12.md`. Коммит и push — оркестратор.
+- Сборка/тесты на этом состоянии: UNIT **132/831/0/0/1**, линт 0/287 (+2 hints), оба APK собираются
+  (fdroid arm64 34 209 397 Б vc 5_076_901 03:11:15, tv arm64 34 209 305 Б vc 4_000_769 03:14:19),
+  `test_app_ui.py` **103 OK**, грепы запретов 0.
+- Тулчейн/версии библиотек и приложения (`769` / `2.4.9`) не менялись; `scripts/ui/**`,
+  `AndroidLibXrayLite/**`, `hev-socks5-tunnel/**`, `.gitignore` не трогались.
+- Устройство `ca8fcf7` не тронуто, APK на него не ставились. Xdrive- и MASQUE-профили на устройстве
+  **не проверялись** (этап 3, отчёт 90).

@@ -15,7 +15,9 @@ enum class EConfigType(val value: Int, val protocolScheme: String) {
     HYSTERIA2(9, AppConfig.HYSTERIA2),
     HYSTERIA(900, AppConfig.HYSTERIA),
     HTTP(10, AppConfig.HTTP),
-    SMART_POOL(11, "smartpool");
+    SMART_POOL(11, "smartpool"),
+    // Upstream b17fd69d uses 11; that slot is taken by our SMART_POOL, so MASQUE takes the next free one.
+    MASQUE(12, AppConfig.MASQUE);
 
     companion object {
         fun fromInt(value: Int) = entries.firstOrNull { it.value == value }

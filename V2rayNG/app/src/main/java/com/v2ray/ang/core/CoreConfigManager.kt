@@ -8,6 +8,7 @@ import com.v2ray.ang.dto.CoreConfigContext
 import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.enums.NetworkType
 import com.v2ray.ang.smartpool.SmartPoolConstants
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
@@ -89,7 +90,10 @@ object CoreConfigManager {
         v2rayConfig.fakedns = null
         v2rayConfig.stats = null
         // Upstream 679d634b: the latency-test config drops mux so a probe measures the plain outbound.
-        v2rayConfig.outbounds.forEach { key -> key.settings?.multiplex = null }
+        // Upstream 9a60ca10: an xdrive outbound keeps its multiplex, Xray-core refuses to load it without Mux.
+        v2rayConfig.outbounds
+            .filter { it.streamSettings?.network != NetworkType.XDRIVE.type }
+            .forEach { key -> key.settings?.multiplex = null }
     }
 
     private fun toConfigResult(configContext: CoreConfigContext, v2rayConfig: V2rayConfig): ConfigResult {

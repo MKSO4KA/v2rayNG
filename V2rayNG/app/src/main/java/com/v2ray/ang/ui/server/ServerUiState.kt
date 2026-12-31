@@ -8,10 +8,14 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_MUX_MAX_INNER_CONNS
 import com.v2ray.ang.AppConfig.DEFAULT_MUX_XUDP_MAX_INNER_CONNS
 import com.v2ray.ang.AppConfig.DEFAULT_PORT
+import com.v2ray.ang.AppConfig.MASQUE_LOCAL_ADDRESS_V4
+import com.v2ray.ang.AppConfig.MASQUE_LOCAL_ADDRESS_V6
+import com.v2ray.ang.AppConfig.MASQUE_LOCAL_REMOTE_DNS
 import com.v2ray.ang.AppConfig.REALITY
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_ADDRESS_V4
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_MTU
 import com.v2ray.ang.AppConfig.WIREGUARD_LOCAL_REMOTE_DNS
+import com.v2ray.ang.AppConfig.XDRIVE_SERVICE_GOOGLE_DRIVE
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.enums.NetworkType
@@ -38,9 +42,9 @@ class ServerUiState(
     publicKey: String = "",
     preSharedKey: String = "",
     reserved: String = "0,0,0",
-    localAddress: String = WIREGUARD_LOCAL_ADDRESS_V4,
+    localAddress: String = if (configType == EConfigType.MASQUE) "$MASQUE_LOCAL_ADDRESS_V4,$MASQUE_LOCAL_ADDRESS_V6" else WIREGUARD_LOCAL_ADDRESS_V4,
     mtu: String = WIREGUARD_LOCAL_MTU,
-    remoteDNS: String = WIREGUARD_LOCAL_REMOTE_DNS,
+    remoteDNS: String = if (configType == EConfigType.MASQUE) MASQUE_LOCAL_REMOTE_DNS else WIREGUARD_LOCAL_REMOTE_DNS,
     obfsPassword: String = "",
     portHopping: String = "",
     portHoppingInterval: String = "",
@@ -54,7 +58,11 @@ class ServerUiState(
     authority: String = "",
     host: String = "",
     path: String = "",
+    headers: String = "",
     xhttpExtra: String = "",
+    xdriveService: String = "",
+    xdriveSecrets: String = "",
+    xdriveExtra: String = "",
     finalMask: String = "",
     seed: String = "",
     kcpMtu: String = "",
@@ -109,7 +117,11 @@ class ServerUiState(
     var authority by mutableStateOf(authority)
     var host by mutableStateOf(host)
     var path by mutableStateOf(path)
+    var headers by mutableStateOf(headers)
     var xhttpExtra by mutableStateOf(xhttpExtra)
+    var xdriveService by mutableStateOf(xdriveService)
+    var xdriveSecrets by mutableStateOf(xdriveSecrets)
+    var xdriveExtra by mutableStateOf(xdriveExtra)
     var finalMask by mutableStateOf(finalMask)
     var seed by mutableStateOf(seed)
     var kcpMtu by mutableStateOf(kcpMtu)
@@ -140,7 +152,9 @@ class ServerUiState(
         val isShadowsocks = configType == EConfigType.SHADOWSOCKS
         val isSocksOrHttp = configType == EConfigType.SOCKS || configType == EConfigType.HTTP
         val isWireguard = configType == EConfigType.WIREGUARD
+        val isMasque = configType == EConfigType.MASQUE
         val isHysteria2 = configType == EConfigType.HYSTERIA2
+        val isXdrive = network == NetworkType.XDRIVE.type
 
         return initialConfig.copy(
             configType = configType,
@@ -162,17 +176,17 @@ class ServerUiState(
             muxXudpProxyUDP443 = muxXudpProxyUDP443,
             muxMaxReuseTimes = muxMaxReuseTimes,
             muxXudpMaxReuseTimes = muxXudpMaxReuseTimes,
-            secretKey = if (isWireguard) secretKey else null,
+            secretKey = if (isWireguard || isMasque) secretKey else null,
             publicKey = when {
-                isWireguard -> publicKey
+                isWireguard || isMasque -> publicKey
                 streamSecurity == REALITY -> publicKeyReality
                 else -> null
             },
             preSharedKey = if (isWireguard) preSharedKey else null,
             reserved = if (isWireguard) reserved else null,
-            localAddress = if (isWireguard) localAddress else null,
+            localAddress = if (isWireguard || isMasque) localAddress else null,
             mtu = if (isWireguard) mtu.toIntOrNull() else null,
-            remoteDNS = if (isWireguard) remoteDNS else null,
+            remoteDNS = if (isWireguard || isMasque) remoteDNS else null,
             obfsPassword = if (isHysteria2) obfsPassword else null,
             portHopping = if (isHysteria2) portHopping else null,
             portHoppingInterval = if (isHysteria2) portHoppingInterval else null,
@@ -186,7 +200,11 @@ class ServerUiState(
             authority = authority.nullIfBlank(),
             host = host,
             path = path,
+            headers = if (isMasque) headers.nullIfBlank() else null,
             xhttpExtra = xhttpExtra.nullIfBlank(),
+            xdriveService = if (isXdrive) xdriveService.ifBlank { XDRIVE_SERVICE_GOOGLE_DRIVE } else null,
+            xdriveSecrets = if (isXdrive) xdriveSecrets.nullIfBlank() else null,
+            xdriveExtra = if (isXdrive) xdriveExtra.nullIfBlank() else null,
             finalMask = finalMask.nullIfBlank(),
             seed = seed.nullIfBlank(),
             kcpMtu = kcpMtu.toIntOrNull(),
@@ -251,7 +269,11 @@ class ServerUiState(
                 authority = initialConfig.authority ?: "",
                 host = initialConfig.host ?: "",
                 path = initialConfig.path ?: "",
+                headers = initialConfig.headers ?: "",
                 xhttpExtra = initialConfig.xhttpExtra ?: "",
+                xdriveService = initialConfig.xdriveService ?: "",
+                xdriveSecrets = initialConfig.xdriveSecrets ?: "",
+                xdriveExtra = initialConfig.xdriveExtra ?: "",
                 finalMask = initialConfig.finalMask ?: "",
                 seed = initialConfig.seed ?: "",
                 kcpMtu = initialConfig.kcpMtu?.toString() ?: "",

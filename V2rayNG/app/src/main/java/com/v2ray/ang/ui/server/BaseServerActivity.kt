@@ -33,6 +33,7 @@ abstract class BaseServerActivity : BaseComponentActivity() {
         kcpHeaderOptions = stringArrayResource(R.array.header_type_kcp_and_quic).toList(),
         grpcModeOptions = stringArrayResource(R.array.mode_type_grpc).toList(),
         xhttpModeOptions = stringArrayResource(R.array.xhttp_mode).toList(),
+        xdriveServiceOptions = stringArrayResource(R.array.xdrive_service).toList(),
         streamSecurityOptions = stringArrayResource(R.array.streamsecurityxs).toList(),
         uTlsOptions = stringArrayResource(R.array.streamsecurity_utls).toList(),
         alpnOptions = stringArrayResource(R.array.streamsecurity_alpn).toList(),

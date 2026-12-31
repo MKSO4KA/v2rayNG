@@ -78,6 +78,13 @@ object CoreOutboundTransportBuilder {
                 xhttpSetting.extra = JsonUtil.parseString(profileItem.xhttpExtra)
                 streamSettings.xhttpSettings = xhttpSetting
             }
+            NetworkType.XDRIVE.type -> {
+                // Upstream 9a60ca10: xdrive reaches a storage service, so there is no host/SNI.
+                streamSettings.xdriveSettings = CoreOutboundBuilder.buildXdriveSettings(profileItem)
+                if (streamSettings.xdriveSettings == null) {
+                    LogUtil.e(AppConfig.TAG, "Failed to build xdrive settings: extra is not a valid XDriveConfig JSON object")
+                }
+            }
             NetworkType.H2.type, NetworkType.HTTP.type -> {
                 streamSettings.network = NetworkType.H2.type
                 val h2Setting = StreamSettingsBean.HttpSettingsBean()

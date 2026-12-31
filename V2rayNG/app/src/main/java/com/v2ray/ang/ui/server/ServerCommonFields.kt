@@ -19,6 +19,7 @@ data class FieldOptions(
     val kcpHeaderOptions: List<String>,
     val grpcModeOptions: List<String>,
     val xhttpModeOptions: List<String>,
+    val xdriveServiceOptions: List<String>,
     val streamSecurityOptions: List<String>,
     val uTlsOptions: List<String>,
     val alpnOptions: List<String>,
@@ -97,33 +98,46 @@ fun CommonNetworkFields(state: ServerUiState, options: FieldOptions) {
             NetworkType.KCP.type -> options.kcpHeaderOptions
             NetworkType.GRPC.type -> options.grpcModeOptions
             NetworkType.XHTTP.type -> options.xhttpModeOptions
+            NetworkType.XDRIVE.type -> options.xdriveServiceOptions
             else -> listOf("---")
         }
         if (headerOptions.size > 1) {
             val label = when (state.network) {
                 NetworkType.GRPC.type -> R.string.server_lab_mode_type
                 NetworkType.XHTTP.type -> R.string.server_lab_xhttp_mode
+                NetworkType.XDRIVE.type -> R.string.server_lab_xdrive_service
                 else -> R.string.server_lab_head_type
             }
             val curVal = when (state.network) {
                 NetworkType.GRPC.type -> state.mode
                 NetworkType.XHTTP.type -> state.xhttpMode
+                NetworkType.XDRIVE.type -> state.xdriveService.ifBlank { headerOptions.first() }
                 else -> state.headerType
             }
             FormDropdownField(stringResource(label), curVal, headerOptions, {
                 when (state.network) {
                     NetworkType.GRPC.type -> state.mode = it
                     NetworkType.XHTTP.type -> state.xhttpMode = it
+                    NetworkType.XDRIVE.type -> state.xdriveService = it
                     else -> state.headerType = it
                 }
             })
         }
-        FormTextField(stringResource(R.string.server_lab_request_host6), if (state.network == NetworkType.GRPC.type) state.authority else state.host, { if (state.network == NetworkType.GRPC.type) state.authority = it else state.host = it })
+        // xdrive reaches a storage service, not an HTTP host, so it has no host field (upstream 9a60ca10).
+        if (state.network != NetworkType.XDRIVE.type) {
+            FormTextField(stringResource(R.string.server_lab_request_host6), if (state.network == NetworkType.GRPC.type) state.authority else state.host, { if (state.network == NetworkType.GRPC.type) state.authority = it else state.host = it })
+        }
         if (state.network != NetworkType.KCP.type) {
-            FormTextField(stringResource(R.string.server_lab_path), if (state.network == NetworkType.GRPC.type) state.serviceName else state.path, { if (state.network == NetworkType.GRPC.type) state.serviceName = it else state.path = it })
+            // Upstream 9a60ca10: for xdrive the path field is the remote storage folder.
+            val pathLabel = if (state.network == NetworkType.XDRIVE.type) R.string.server_lab_xdrive_remote_folder else R.string.server_lab_path
+            FormTextField(stringResource(pathLabel), if (state.network == NetworkType.GRPC.type) state.serviceName else state.path, { if (state.network == NetworkType.GRPC.type) state.serviceName = it else state.path = it })
         }
         if (state.network == NetworkType.XHTTP.type) {
             FormTextField(stringResource(R.string.server_lab_xhttp_extra), state.xhttpExtra, { state.xhttpExtra = it })
+        }
+        if (state.network == NetworkType.XDRIVE.type) {
+            FormTextField(stringResource(R.string.server_lab_xdrive_secrets), state.xdriveSecrets, { state.xdriveSecrets = it })
+            FormTextField(stringResource(R.string.server_lab_xdrive_extra), state.xdriveExtra, { state.xdriveExtra = it })
         }
         FormTextField(stringResource(R.string.server_lab_final_mask), state.finalMask, { state.finalMask = it })
     }

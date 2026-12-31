@@ -62,12 +62,12 @@ inline fun <reified T : Serializable> Intent.serializable(key: String): T? = whe
 
 
 /**
- * Checks if the config type is a complex type (Custom).
+ * Checks if the config type is a complex type (Custom, CustomOutbound, SmartPool).
  *
- * @return True if the config type is Custom, false otherwise.
+ * @return True if the config type is Custom, CustomOutbound, SmartPool, false otherwise.
  */
 fun EConfigType.isComplexType(): Boolean {
-    return this == EConfigType.CUSTOM || this == EConfigType.SMART_POOL
+    return this == EConfigType.CUSTOM_OUTBOUND || this == EConfigType.CUSTOM || this == EConfigType.SMART_POOL
 }
 
 /**

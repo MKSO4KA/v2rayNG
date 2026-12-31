@@ -920,3 +920,158 @@ outbound JSON `1b45020c`) → **T12-7** (WireGuard-фичи, port-hopping/udphop
   `AndroidLibXrayLite/**`, `hev-socks5-tunnel/**`, `.gitignore` не трогались.
 - Устройство `ca8fcf7` не тронуто, APK на него не ставились. Xdrive- и MASQUE-профили на устройстве
   **не проверялись** (этап 3, отчёт 90).
+
+## Партия 5 (T12-15 + T12-6)
+
+### 11.1. T12-15 — JSON-дробные (апстрим `fcacb9cf`, «Keep fractional numbers when saving JSON array subscriptions #6293»)
+
+- `util/JsonUtil.kt` (`toJsonPretty`): `+import com.google.gson.ToNumberPolicy`; в `GsonBuilder` добавлен
+  `.setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)`; сериализатор `Double` заменён с
+  `JsonPrimitive(src?.toInt())` на
+  `when (src) { null -> null; src.toLong().toDouble() -> JsonPrimitive(src.toLong()); else -> JsonPrimitive(src) }`
+  — целое пишется как `Long` (больше не обрезается по `Int.MAX_VALUE`), дробное остаётся `Double`.
+  Наш файл и апстримный совпадают по API (`toJson`/`fromJson`/`fromJsonSafe`/`toJsonPretty`/`parseString`/
+  `parseHeadersToMap`) — правка 1:1, адаптация не потребовалась; комментарий-маркер `Upstream fcacb9cf`
+  в коде.
+- Тест: `test/java/com/v2ray/ang/util/JsonUtilTest.kt` (**новый**, порт апстримного `JsonUtilTest` 1:1,
+  1 тест): `[{"port":443,"tolerance":0.4,"offset":-0.5,"timestamp":1700000000000,"name":"0.4"}]` →
+  `toJsonPretty` → `443`, `0.4`, `-0.5`, `1700000000000`, строка `0.4` не тронута.
+- Проверка риска (что `Int` не начал сериализоваться как `Double`):
+  - `assets/v2ray_config*.json` — только читаются (`fromJson` в `CoreConfigManager.initV2rayConfig`),
+    не изменялись;
+  - `CoreConfigManager.toConfigResult` / `CoreConfigCustomBuilder.buildV2rayCustomConfig` /
+    `SmartPoolConfigBuilder` пишут `V2rayConfig`, где все числовые поля — `Int?` (`port`, `mtu`, `level`,
+    `alterId`, `concurrency`, `maxInnerConns`…): `Int` сериализуется прежним `Int`-адаптером Gson,
+    `LONG_OR_DOUBLE` — стратегия **десериализации** объекта в `Number`/`Object` (и в `toJsonPretty`-билдере
+    она к готовому дереву не применяется), а `Double`-адаптер срабатывает только на реальные `Double`;
+  - существующие тесты на `toJsonPretty` (`CoreConfigBlacklistProxyOnlyTest`, `CoreConfigBlacklistRoutingTest`,
+    `CoreConfigBlockOutboundTest`, `SmartPoolConfigBuilderBlacklistTest`) зелёные — вывод `V2rayConfig`
+    не изменился;
+  - единственное поведенческое изменение — дробные `Double` больше не превращаются в `Int` (ради этого
+    правка и делалась: `0.4` раньше становилось `0`).
+
+### 11.2. T12-6 — custom outbound JSON (апстрим `1b45020c`, «add support for importing custom outbound configurations from JSON and editing them #6401»)
+
+**Сверка с нашим деревом.** До партии у нас уже было (эквивалент части апстрима):
+`core/CoreConfigCustomBuilder.kt` — путь `EConfigType.CUSTOM` (в MMKV лежит **полный** JSON-конфиг,
+он же отдаётся ядру), `ui/server/ServerCustomConfigActivity.kt` — Compose-редактор этого raw JSON
+(с нумерацией строк), additive `dto/entities/ProfileEntry.kt` (пришёл с merge партии 1).
+Нового в апстриме — профиль `CUSTOM_OUTBOUND`: в MMKV лежит **один объект-outbound**, а не полный
+конфиг; ядру он отдаётся через обычный `buildUnifiedConfig` (не через custom-путь).
+
+| Пункт `1b45020c` | У нас было | Действие |
+|---|---|---|
+| `dto/CoreConfigContext.kt`: `ResolvedOutbound.entry`/`resolvedEntries` (`ProfileEntry`) | `profile`/`resolvedProfiles` (`ProfileItem`) | **портировано** (`entry`/`resolvedEntries`; без guid нельзя прочитать raw outbound из MMKV) |
+| `core/CoreConfigContextBuilder.kt`: `resolveOutbound(tag, ProfileEntry)`, `ProfileEntry(guid, config)` | `resolveOutbound(tag, ProfileItem)` | **портировано** (у нас нет policy-group/proxy-chain и маршрутных outbound-ов — только сигнатуры + гейт `CUSTOM`) |
+| `core/CoreConfigManager.kt`: `convertProfile2Outbound(entry)` — `CUSTOM_OUTBOUND` → `decodeServerRaw(guid)` → `fromJsonSafe(OutboundBean)`; `buildOutbounds` по `resolvedEntries`; `remarks` из `entry.profile.remarks` | `CoreOutboundBuilder.convert(profile)` напрямую, `resolvedProfiles` | **портировано** (`convertProfile2Outbound` + `buildOutbounds` + `remarks`); `CoreConfigCustomBuilder` не трогали — `CUSTOM_OUTBOUND` идёт обычным путём, как у апстрима |
+| `enums/EConfigType.kt`: `+CUSTOM_OUTBOUND(103, AppConfig.CUSTOM)` | нет | **портировано построчно** (файл не копировался; `POLICYGROUP(101)`/`PROXYCHAIN(102)` clean-core не добавлялись) |
+| `extension/_Ext.kt`: `isComplexType()` += `CUSTOM_OUTBOUND` | `CUSTOM`, `SMART_POOL` | **портировано** |
+| `fmt/CustomOutboundFmt.kt`: новый | нет | **портировано 1:1** (`parse(str): Pair<ProfileItem, String>`, `remarks = tag ?: now`, `server/serverPort` из outbound, `tag` → `TAG_PROXY`, raw = `toJsonPretty(toJson)` — та же нормализация) |
+| `handler/AngConfigManager.kt`: ветка `!contains("outbounds") && contains("protocol")` в разборе custom-конфига | разбор живёт в `handler/AngConfigBatchImporter.kt` (`parseCustomConfigServer`) | **портировано** в наш `AngConfigBatchImporter` (ветка та же, `commitProfiles(listOf(ParsedProfile(config, rawOutbound)), …)`, `ProfileStorageException` пробрасывается; порядок ветвей: полный конфиг → bare outbound → `[Interface]` WireGuard — как у апстрима) |
+| `handler/SettingsManager.kt`: ренейм `getServerViaRemarks` → `getProfileEntryViaRemarks` | **функции нет вовсе** (грепом по `src/main` — 0 совпадений; в clean-core маршрутных outbound-ов по remarks нет) | **не применимо**, файл не менялся |
+| `ui/main/MainActivity.kt`: `editServer()` — `CUSTOM, CUSTOM_OUTBOUND -> ServerCustomConfigActivity` | только `CUSTOM` | **портировано** |
+| `ui/server/ServerCustomConfigActivity.kt`: `configType`, ветка `CUSTOM_OUTBOUND` в сохранении, запись нормализованного raw | Compose-экран, всегда `CUSTOM`/`CustomFmt` | **портировано в наш Compose-экран**: `configType` из профиля (`… ?: CUSTOM`), заголовок `title = configType.toString()`, `saveServer(remarks, content, configType)` (для `CUSTOM_OUTBOUND` — `CustomOutboundFmt.parse` и в `encodeServerRaw` идёт **нормализованный** raw с `tag = proxy`; для `CUSTOM` — `CustomFmt.parse` + исходный текст, как было), `ProfileItem.create(configType)` для нового профиля |
+| `ui/server/ServerProxyChainActivity.kt` | файла/типа нет (clean-core) | **не применимо** |
+
+### 11.3. Тесты
+
+- `test/java/com/v2ray/ang/util/JsonUtilTest.kt` — 1 (порт `fcacb9cf`, 1:1).
+- `test/java/com/v2ray/ang/fmt/CustomFmtTest.kt` — 2 (порт `37f3b516`, 1:1: полный custom-конфиг с
+  одним socks-outbound; пустые `outbounds` → `remarks` не пуст, `server`/`serverPort` = `null`).
+- `test/java/com/v2ray/ang/fmt/CustomOutboundFmtTest.kt` — 2 (порт `37f3b516`, 1:1: `tag` → `remarks`,
+  `configType == CUSTOM_OUTBOUND`, в raw `"tag": "proxy"`; пустой `{}` → `remarks` не пуст, тег всё равно
+  `proxy`).
+- Итог набора: было **132 набора / 831 тест** → стало **135 наборов / 836 тестов / 0 failures / 0 errors /
+  1 skipped** (+3 набора, +5 тестов). Адаптация тестов не потребовалась — наш `CustomFmt.parse`,
+  `OutboundBean` и `ProfileItem` совпали по контракту с апстримными.
+
+### 11.4. Числа (из артефактов)
+
+- UNIT: `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` = **BUILD SUCCESSFUL** (2m40s);
+  XML `app/build/test-results/testFdroidDebugUnitTest/*.xml` = **135 наборов / 836 тестов / 0 failures /
+  0 errors / 1 skipped** (порог ≥132/≥831 соблюдён).
+- Линт: **0 errors / 287 warnings / 2 hints** (`:app:lintFdroidDebug` = BUILD SUCCESSFUL 6m56s;
+  `app/build/reports/lint-results-fdroidDebug.txt`, файл 04:25:49) — порог ≤287 соблюдён, новых
+  предупреждений (в т.ч. `UnusedResources`/`UnusedImport` по `JsonUtil`/`CUSTOM_OUTBOUND`) нет.
+- APK: `:app:assembleFdroidDebug :app:assembleTvDebug` = **BUILD SUCCESSFUL** (6m46s);
+  `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` **34 731 412 Б**, vc **5 076 901** (файл 04:29:51);
+  `v2rayNG_2.4.9_arm64-v8a.apk` (tv) **34 209 305 Б**, vc **4 000 769** (файл 04:34:13);
+  остальные ABI: fdroid universal 80 159 193 Б, armeabi-v7a 35 503 652 Б, x86 36 502 744 Б,
+  x86_64 36 032 526 Б; tv universal 79 637 090 Б, armeabi-v7a 34 981 545 Б, x86 35 980 641 Б,
+  x86_64 35 510 423 Б. Оба APK: 638 записей, `lib/arm64-v8a/libgojni.so` 35 702 168 Б,
+  `zipalign -c 4` = Verification successful.
+  **Примечание:** tv-APK по размеру совпадает с партией 4 (`34 209 305` Б), fdroid-APK на 522 015 Б
+  больше; содержимое при этом то же (638 записей, dex-суммы двух флейворов различаются на ~650 Б,
+  `resources.arsc` 476 972 vs 476 948) — разница целиком в паддинге упаковки (522 040 Б перед
+  `resources.arsc`, `zipalign` его не считает ошибкой), к коду партии отношения не имеет.
+- Грепы 7 запретов clean-core по добавленным строкам изменённых/новых файлов (**237** строк) = **0**
+  (первый заход дал 1 попадание — слово `POLICYGROUP` в моём комментарии к `EConfigType.CUSTOM_OUTBOUND`;
+  комментарий переписан, повторный греп по 237 строкам = 0).
+- `python -m unittest discover -s scripts/ui -p "test_app_ui.py"` = **103 OK** (обвязка не трогалась;
+  переподтверждено).
+
+### 11.5. Отклонения и решения
+
+- **D31. `EConfigType.CUSTOM_OUTBOUND` = 103** — то же значение, что у апстрима (свободно: у нас заняты
+  1–12, 900). Файл правился построчно, `POLICYGROUP`/`PROXYCHAIN` не добавлялись.
+- **D32. `ProfileEntry` в `CoreConfigContext`** принят целиком (как у апстрима), хотя в clean-core
+  маршрутных outbound-ов по remarks нет: guid нужен `CoreConfigManager.convertProfile2Outbound`, чтобы
+  прочитать raw outbound. Изменение внутреннее (`ResolvedOutbound` не сериализуется), затрагивает
+  `CoreConfigContextBuilder`/`CoreConfigManager`.
+- **D33. Ренейм `getServerViaRemarks` → `getProfileEntryViaRemarks` не выполнялся** — функции в нашем
+  дереве нет; репозиториев/вызовов, которые её ожидали, тоже нет.
+- **D34. `ServerCustomConfigActivity` остался Compose-экраном** (у апстрима — XML-вёрстка с
+  `layoutBinding`): перенесена только логика (`configType`, ветка `CUSTOM_OUTBOUND`, `title`,
+  `contentToSave`). `title` добавлен параметром `ServerCustomConfigScreen` (единственный вызов — сам файл).
+- **D35. `CustomOutboundFmtTest` / `CustomFmtTest` перенесены 1:1 без адаптации** — контракты `parse`
+  и DTO совпали; комментарий-маркер `Ported from upstream 37f3b516` в заголовках тестов.
+- **D36. Шаринг `CUSTOM_OUTBOUND` не расширялся** (у апстрима в `1b45020c` тоже): `shareConfig` уходит в
+  `else -> ""` (схема `CUSTOM` + пустое тело), `shareFullContent2Clipboard` отдаёт полный JSON-конфиг,
+  как для `CUSTOM`.
+
+### 11.6. Риски
+
+- **Старые профили**: `EConfigType` — enum, в MMKV/Gson пишется именем, миграции не требует; новый тип
+  появляется только из импорта bare-outbound JSON (`{"protocol": …}` без `outbounds`).
+- **Импорт**: ветка `!contains("outbounds") && contains("protocol")` срабатывает только после ветки
+  полного конфига (`inbounds`+`outbounds`+`routing`), поэтому обычные custom-конфиги (`CUSTOM`) идти
+  прежним путём не перестанут; JSON без `protocol` (например, сломанный `{…}`) даёт `0` как раньше.
+- **`{ "protocol": … }` с `inbounds`, но без `outbounds`** попадёт в новую ветку — как у апстрима
+  (риск осознанный, поведение апстримное).
+- **`CoreConfigContext.ResolvedOutbound`** изменил поля: компилятор проверил все использования (грепом
+  по `resolvedProfiles`/`ResolvedOutbound` — только `CoreConfigContextBuilder` и `CoreConfigManager`).
+- **Ядро**: outbound из raw JSON ядру отдаётся как есть (тег принудительно `proxy`);
+  Xray-core `v26.12.22` любые outbound-ы принимает; **на устройстве не проверялось** (этап 3).
+- **`Int`/`Double` в `toJsonPretty`**: `V2rayConfig` не затронут (см. §11.1); риск касается только
+  JSON-подписок/конфигов с дробными числами — там теперь сохраняется дробь, а не `0` (исправление).
+- **Откат**: `git revert` коммита партии (изменения — в одном рабочем дереве, не закоммичены).
+
+### 11.7. Что переносится дальше
+
+Порядок (отчёт 88 §6.1, отчёт 89 §6/§9.6/§10.7 + аддендум §6): **T12-7** (ядро/форматы: WireGuard-фичи
+`ffc96144`, port-hopping `3a2af091`/`e10fafe6`, `9ec203cb`, `9e09f9bd`, `8b3145d4`, `d4c3c796`,
+`8b4e966a`, `9c71c260`, `278d6ec7`, `600bb254`, подсказки WireGuard `fc926f52`/`e75dd93e`, при желании
+`eed5e2d7` и `0b1ae2ae`) → **T12-8** (подписки, дробить на 3 партии: A — `SubscriptionInfoParser`/
+`SubscriptionUsageInfo` + `fe8f0315` + `b6f19bbc` + `ecfc3891`/`d3d4c1ec`; B — `10a9843d` + `a947749b`;
+C — `4d4cb71a`/`4395e2d1`/`30431ec2`/`bb59a71c`/`15811812` + `1d28f586` + `35976757`) → **T12-9**
+(правила/DNS) → **T12-10** (Base64 `acd876d0`/`c5d9141f`, Language; geo-ассеты — **осознанный пропуск**,
+правило владельца) → **T12-11** (`hev-socks5-tunnel` 2.18.0 → 2.21.0).
+Остаток тестов форматов из `37f3b516`: `SocksFmtTest`, `TrojanFmtTest`, `VlessFmtTest`, `VmessFmtTest`,
+`WireguardFmtTest` — в T12-7.
+**T12-15 и T12-6 закрыты.**
+
+### 11.8. Состояние для следующего агента
+
+- Изменения партии 5 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `4bb89f53`): `M` — `core/CoreConfigContextBuilder.kt`, `core/CoreConfigManager.kt`,
+  `dto/CoreConfigContext.kt`, `enums/EConfigType.kt`, `extension/_Ext.kt`,
+  `handler/AngConfigBatchImporter.kt`, `ui/main/MainActivity.kt`,
+  `ui/server/ServerCustomConfigActivity.kt`, `util/JsonUtil.kt`; `??` — `fmt/CustomOutboundFmt.kt`,
+  `test/.../fmt/CustomFmtTest.kt`, `test/.../fmt/CustomOutboundFmtTest.kt`,
+  `test/.../util/JsonUtilTest.kt`; плюс этот отчёт и `docs/state/t12.md`. Коммит и push — оркестратор.
+- Сборка/тесты на этом состоянии: UNIT **135/836/0/0/1**, грепы запретов 0 (237 строк); линт и APK —
+  см. §11.4; `test_app_ui.py` **103 OK**.
+- Тулчейн/версии приложения (`769` / `2.4.9`) не менялись; `scripts/ui/**`, `AndroidLibXrayLite/**`,
+  `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты не трогались.
+- Устройство `ca8fcf7` не тронуто, APK на него не ставились. Профиль `CUSTOM_OUTBOUND` на устройстве
+  **не проверялся** (этап 3, отчёт 90).

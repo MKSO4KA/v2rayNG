@@ -331,7 +331,7 @@ class MainActivity : HelperBaseComponentActivity() {
     private fun editServer(guid: String, profile: ProfileItem) {
         val activityClass = when (profile.configType) {
             EConfigType.SMART_POOL -> ServerSmartPoolActivity::class.java
-            EConfigType.CUSTOM -> ServerCustomConfigActivity::class.java
+            EConfigType.CUSTOM, EConfigType.CUSTOM_OUTBOUND -> ServerCustomConfigActivity::class.java
             EConfigType.VMESS -> ServerVmessActivity::class.java
             EConfigType.VLESS -> ServerVlessActivity::class.java
             EConfigType.SHADOWSOCKS -> ServerShadowsocksActivity::class.java

@@ -7,6 +7,7 @@ import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.fmt.CustomFmt
+import com.v2ray.ang.fmt.CustomOutboundFmt
 import com.v2ray.ang.fmt.Hysteria2Fmt
 import com.v2ray.ang.fmt.MasqueFmt
 import com.v2ray.ang.fmt.ShadowsocksFmt
@@ -137,6 +138,24 @@ object AngConfigBatchImporter {
             config.description = AngConfigManager.generateDescription(config)
             commitProfiles(listOf(ParsedProfile(config, server)), subid, append)
             return 1
+        } else if (!server.contains("outbounds") && server.contains("protocol")) {
+            // Upstream 1b45020c (#6401): one bare xray outbound object, kept verbatim as the profile.
+            try {
+                val (config, rawOutbound) = CustomOutboundFmt.parse(server)
+                config.subscriptionId = subid
+                config.description = AngConfigManager.generateDescription(config)
+                commitProfiles(
+                    configs = listOf(ParsedProfile(config, rawOutbound)),
+                    subid = subid,
+                    append = append,
+                )
+                return 1
+            } catch (e: ProfileStorageException) {
+                throw e
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to parse custom outbound", e)
+            }
+            return 0
         } else if (server.startsWith("[Interface]") && server.contains("[Peer]")) {
             val config = WireguardFmt.parseWireguardConfFile(server)
             config.subscriptionId = subid

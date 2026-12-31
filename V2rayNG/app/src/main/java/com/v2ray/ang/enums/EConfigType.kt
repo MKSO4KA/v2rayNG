@@ -17,7 +17,11 @@ enum class EConfigType(val value: Int, val protocolScheme: String) {
     HTTP(10, AppConfig.HTTP),
     SMART_POOL(11, "smartpool"),
     // Upstream b17fd69d uses 11; that slot is taken by our SMART_POOL, so MASQUE takes the next free one.
-    MASQUE(12, AppConfig.MASQUE);
+    MASQUE(12, AppConfig.MASQUE),
+
+    // Upstream 1b45020c (#6401): a profile whose raw content is one xray outbound object.
+    // Same value as upstream; the group/chain profile types clean-core dropped stay out.
+    CUSTOM_OUTBOUND(103, AppConfig.CUSTOM);
 
     companion object {
         fun fromInt(value: Int) = entries.firstOrNull { it.value == value }

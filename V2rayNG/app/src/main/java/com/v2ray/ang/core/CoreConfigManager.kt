@@ -6,6 +6,8 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.ConfigResult
 import com.v2ray.ang.dto.CoreConfigContext
 import com.v2ray.ang.dto.V2rayConfig
+import com.v2ray.ang.dto.entities.ProfileEntry
+import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.enums.NetworkType
@@ -53,7 +55,7 @@ object CoreConfigManager {
         val primaryResolvedOutbound = configContext.resolvedOutbounds.first()
         val v2rayConfig = initV2rayConfig(configContext)
         v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
-        v2rayConfig.remarks = primaryResolvedOutbound.profile.remarks
+        v2rayConfig.remarks = primaryResolvedOutbound.entry.profile.remarks
         CoreConfigInboundBuilder.configureInbounds(v2rayConfig)
         if (v2rayConfig.outbounds.isNotEmpty()) v2rayConfig.outbounds.removeAt(0)
         val existingTags = v2rayConfig.outbounds.mapTo(mutableSetOf()) { it.tag }
@@ -75,11 +77,27 @@ object CoreConfigManager {
 
     private fun buildOutbounds(resolvedOutbound: CoreConfigContext.ResolvedOutbound, prepend: Boolean, existingTags: MutableSet<String>, v2rayConfig: V2rayConfig) {
         if (resolvedOutbound.tag in existingTags) return
-        val profile = resolvedOutbound.resolvedProfiles.firstOrNull() ?: return
-        val outbound = CoreOutboundBuilder.convert(profile) ?: return
+        val entry = resolvedOutbound.resolvedEntries.firstOrNull() ?: return
+        val outbound = convertProfile2Outbound(entry) ?: return
         outbound.tag = resolvedOutbound.tag
         if (prepend) v2rayConfig.outbounds.add(0, outbound) else v2rayConfig.outbounds.add(outbound)
         existingTags.add(resolvedOutbound.tag)
+    }
+
+    /**
+     * Convert one profile object into one outbound object.
+     *
+     * Upstream `1b45020c` (#6401): a CUSTOM_OUTBOUND profile keeps one raw outbound JSON
+     * object instead of profile fields, so it is read back as-is.
+     */
+    private fun convertProfile2Outbound(entry: ProfileEntry): V2rayConfig.OutboundBean? {
+        if (entry.profile.configType == EConfigType.CUSTOM_OUTBOUND) {
+            MmkvManager.decodeServerRaw(entry.guid)?.let {
+                return JsonUtil.fromJsonSafe(it, V2rayConfig.OutboundBean::class.java)
+            }
+            return null
+        }
+        return CoreOutboundBuilder.convert(entry.profile)
     }
 
     private fun postProcessForSpeedtest(v2rayConfig: V2rayConfig) {

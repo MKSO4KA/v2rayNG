@@ -45,6 +45,7 @@ import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.fmt.CustomFmt
+import com.v2ray.ang.fmt.CustomOutboundFmt
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.base.BaseComponentActivity
@@ -66,29 +67,37 @@ class ServerCustomConfigActivity : BaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         val config = MmkvManager.decodeServerConfig(editGuid)
+        val configType = config?.configType ?: EConfigType.CUSTOM
         val initialRemarks = config?.remarks ?: ""
         val initialContent = MmkvManager.decodeServerRaw(editGuid).orEmpty()
         ServerCustomConfigScreen(
             editGuid = editGuid,
             isRunning = isRunning,
+            title = configType.toString(),
             initialRemarks = initialRemarks,
             initialContent = initialContent,
             onBackClick = { finish() },
-            onSave = { r, c -> saveServer(r, c) },
+            onSave = { r, c -> saveServer(r, c, configType) },
             onDelete = { deleteServer() }
         )
     }
 
-    private fun saveServer(remarks: String, content: String): Boolean {
+    private fun saveServer(remarks: String, content: String, configType: EConfigType): Boolean {
         if (remarks.isBlank()) return false
-        val parsedProfile = try { CustomFmt.parse(content) } catch (e: Exception) { toast(getString(R.string.toast_malformed_json)); return false }
-        val config = MmkvManager.decodeServerConfig(editGuid) ?: ProfileItem.create(EConfigType.CUSTOM)
-        config.remarks = remarks.ifEmpty { parsedProfile?.remarks.orEmpty() }
-        config.server = parsedProfile?.server
-        config.serverPort = parsedProfile?.serverPort
+        val (parsedProfile, contentToSave) = try {
+            if (configType == EConfigType.CUSTOM_OUTBOUND) {
+                CustomOutboundFmt.parse(content)
+            } else {
+                Pair(CustomFmt.parse(content), content)
+            }
+        } catch (e: Exception) { toast(getString(R.string.toast_malformed_json)); return false }
+        val config = MmkvManager.decodeServerConfig(editGuid) ?: ProfileItem.create(configType)
+        config.remarks = remarks.ifEmpty { parsedProfile.remarks.orEmpty() }
+        config.server = parsedProfile.server
+        config.serverPort = parsedProfile.serverPort
         config.description = AngConfigManager.generateDescription(config)
         val savedGuid = MmkvManager.encodeServerConfig(editGuid, config)
-        MmkvManager.encodeServerRaw(savedGuid, content)
+        MmkvManager.encodeServerRaw(savedGuid, contentToSave)
         toastSuccess(R.string.toast_success)
         ProfileEditorResult.finishSaved(this, savedGuid, isRunning)
         return true
@@ -103,7 +112,7 @@ class ServerCustomConfigActivity : BaseComponentActivity() {
 }
 
 @Composable
-fun ServerCustomConfigScreen(editGuid: String, isRunning: Boolean, initialRemarks: String, initialContent: String, onBackClick: () -> Unit, onSave: (String, String) -> Boolean, onDelete: () -> Unit) {
+fun ServerCustomConfigScreen(editGuid: String, isRunning: Boolean, title: String, initialRemarks: String, initialContent: String, onBackClick: () -> Unit, onSave: (String, String) -> Boolean, onDelete: () -> Unit) {
     var remarks by rememberSaveable { mutableStateOf(initialRemarks) }
     var isRemarksError by rememberSaveable { mutableStateOf(false) }
     val textFieldState = rememberTextFieldState(initialText = initialContent)
@@ -118,7 +127,7 @@ fun ServerCustomConfigScreen(editGuid: String, isRunning: Boolean, initialRemark
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
-                title = EConfigType.CUSTOM.toString(),
+                title = title,
                 onBackClick = onBackClick,
                 actions = {
                     if (editGuid.isNotEmpty() && !isRunning) {

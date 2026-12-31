@@ -21,6 +21,12 @@ object SmartPoolManager {
 
     private var autoUpdater: SmartPoolSubAutoUpdater? = null
     var recruiter: SmartPoolRecruiter? = null
+    /**
+     * T15-2 (отчёт 95): мягкая пересборка конфига работающего ядра после смены состава пула.
+     * Ставится `CoreServiceManager` при старте ядра (в процессе, где живёт ядро) и снимается при
+     * остановке ядра; в остальных процессах и в JVM-тестах null — перезагрузка не выполняется.
+     */
+    var coreConfigReloader: (() -> Boolean)? = null
     private var radar: SmartRadarCapture? = null
     var activeProfile: ProfileItem? = null
     @Volatile var currentLeaderRemarks: String? = null
@@ -127,23 +133,54 @@ object SmartPoolManager {
         return candidates
     }
 
-    fun onProxiesUpdated(subscriptionId: String = "") {
-        val bal = balancer ?: return
+    fun onProxiesUpdated() {
         val candidates = getValidPoolCandidates()
         if (candidates.isNotEmpty()) {
-            bal.differentialUpdate(candidates)
-            recruiter?.clearWarmStash()
-            recruiter?.triggerRecruitment(isCritical = true)
-            prober?.calibrateOnce()
-            bal.getCurrentLeader()?.let { leader ->
-                LogUtil.i(SmartPoolConstants.TAG, "SmartPool: proxies updated, leader is '${leader.profile.remarks}' (127.0.0.1:${leader.localPort})")
-                currentLeaderRemarks = leader.profile.remarks
-                try {
-                    com.v2ray.ang.handler.NotificationManager.updateTitle("${SmartPoolConstants.SMART_POOL_REMARKS} → ${leader.profile.remarks}")
-                } catch (_: Throwable) {}
-            }
+            applyPoolUpdate(candidates)
         }
     }
+
+    /**
+     * T15-2 (отчёт 95): применяет новый состав кандидатов к живому пулу.
+     * `differentialUpdate` пересобирает раскладку в памяти (позиционные порты 30001+i, состояние
+     * переносится по hash); если состав изменился, пул просит мягко пересобрать конфиг работающего
+     * ядра через [coreConfigReloader] (его ставит `CoreServiceManager` при старте ядра). При
+     * неизменном составе (fast path) ядро не трогается.
+     *
+     * @return true, если состав пула изменился.
+     */
+    fun applyPoolUpdate(candidates: List<ProfileItem>): Boolean {
+        val bal = balancer ?: return false
+        if (candidates.isEmpty()) return false
+        val changed = bal.differentialUpdate(candidates)
+        if (changed) {
+            val reloader = coreConfigReloader
+            if (reloader == null) {
+                LogUtil.i(SmartPoolConstants.TAG, "SmartPool: pool changed, core config reload skipped (no running core in this process)")
+            } else {
+                val reloaded = runCatching { reloader() }.getOrDefault(false)
+                LogUtil.i(SmartPoolConstants.TAG, "SmartPool: pool changed, core config reload ${if (reloaded) "done" else "skipped"}")
+            }
+        }
+        recruiter?.clearWarmStash()
+        recruiter?.triggerRecruitment(isCritical = true)
+        prober?.calibrateOnce()
+        bal.getCurrentLeader()?.let { leader ->
+            LogUtil.i(SmartPoolConstants.TAG, "SmartPool: proxies updated, leader is '${leader.profile.remarks}' (127.0.0.1:${leader.localPort})")
+            currentLeaderRemarks = leader.profile.remarks
+            try {
+                com.v2ray.ang.handler.NotificationManager.updateTitle("${SmartPoolConstants.SMART_POOL_REMARKS} → ${leader.profile.remarks}")
+            } catch (_: Throwable) {}
+        }
+        return changed
+    }
+
+    /**
+     * T15-2 (отчёт 95): профили текущего пула в порядке позиционных портов (индекс = порт −
+     * BASE_POOL_PORT). Из них `CoreServiceManager` пересобирает multi-inbound конфиг, поэтому
+     * порт→нода в ядре совпадает с раскладкой балансировщика. null — сессии пула нет.
+     */
+    fun getPoolConfigProfiles(): List<ProfileItem>? = balancer?.listAll()?.map { it.profile }
 
     fun getCurrentLeader(): SmartNodeState? = balancer?.getCurrentLeader()
 

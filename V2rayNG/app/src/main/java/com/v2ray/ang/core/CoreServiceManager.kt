@@ -90,6 +90,10 @@ object CoreServiceManager {
         if (!result.status) error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
         currentConfig = config
         com.v2ray.ang.smartpool.SmartPoolManager.onCoreStarting(service, config)
+        // T15-2 (отчёт 95): пул может попросить мягко пересобрать конфиг работающего ядра при смене состава.
+        if (com.v2ray.ang.smartpool.SmartPoolManager.isSmartPoolConfig(config)) {
+            com.v2ray.ang.smartpool.SmartPoolManager.coreConfigReloader = { reloadPoolConfig() }
+        }
         var tunFd = if (SettingsManager.isUsingHevTun()) 0 else (vpnInterface?.fd ?: 0)
         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
         val dialerAddr = if (dialerMode != null) "127.0.0.1:${Utils.findRandomFreePort()}" else ""
@@ -122,6 +126,7 @@ object CoreServiceManager {
                 runCatching { coreController.stopLoop() }.onFailure { LogUtil.e(AppConfig.TAG, "Failed to stop V2Ray loop", it) }
             }
         }
+        com.v2ray.ang.smartpool.SmartPoolManager.coreConfigReloader = null
         com.v2ray.ang.smartpool.SmartPoolManager.stop()
         // T6 (отчёт 53, D1): ядро остановлено — снимок гасится, сердцебиение останавливается.
         com.v2ray.ang.smartpool.CoreSharedStatePublisher.onCoreStopped()
@@ -158,6 +163,51 @@ object CoreServiceManager {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload core: $message", e)
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            false
+        } finally {
+            isReloading = false
+        }
+    }
+
+    /**
+     * T15-2 (отчёт 95): мягкая пересборка конфига работающего ядра при смене состава пула.
+     *
+     * Перезапускается только loop ядра: служба, VPN-интерфейс, сессия пула (балансировщик,
+     * диспетчер 10808, статус-сервер 29998) и прогретые состояния нод (latency/probe/failCount)
+     * остаются на месте — в отличие от [reloadCore], `launchCore` здесь не вызывается.
+     *
+     * Конфиг строится по текущему списку нод пула (`getPoolConfigProfiles()`), а не по подписке:
+     * порты в нём позиционные (`30001 + индекс`), поэтому порт→нода совпадает с раскладкой
+     * балансировщика, включая удержанные «старые» ноды (`isStale`).
+     */
+    private fun reloadPoolConfig(): Boolean {
+        if (isReloading) return false
+        val service = getService() ?: return false
+        if (!isRunning()) return false
+        val config = currentConfig ?: return false
+        if (!com.v2ray.ang.smartpool.SmartPoolManager.isSmartPoolConfig(config)) return false
+        val profiles = com.v2ray.ang.smartpool.SmartPoolManager.getPoolConfigProfiles() ?: return false
+        if (profiles.isEmpty()) return false
+        val limit = config.smartPoolPortLimit ?: com.v2ray.ang.smartpool.SmartPoolConstants.DEFAULT_PORT_LIMIT
+        return try {
+            isReloading = true
+            connectionTestScope.coroutineContext.cancelChildren()
+            val routingPackRules = com.v2ray.ang.smartpool.SmartPoolRoutingPlan.rulesFor(config.smartPoolRoutingPackIds)
+            val v2rayConfig = com.v2ray.ang.smartpool.SmartPoolConfigBuilder
+                .buildMultiInboundConfig(service, profiles, limit, routingPackRules)
+            val content = com.v2ray.ang.util.JsonUtil.toJsonPretty(v2rayConfig).orEmpty()
+            val tunFd = if (SettingsManager.isUsingHevTun()) 0 else (currentVpnInterface?.fd ?: 0)
+            coreController.stopLoop()
+            coreController.startLoop(content, tunFd)
+            if (!isRunning()) error("Core failed to reload")
+            LogUtil.i(
+                com.v2ray.ang.smartpool.SmartPoolConstants.TAG,
+                "SmartPool: core config reloaded for pool change (nodes=${profiles.size}, limit=$limit)"
+            )
+            true
+        } catch (e: Exception) {
+            val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+            LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload pool config: $message", e)
             false
         } finally {
             isReloading = false

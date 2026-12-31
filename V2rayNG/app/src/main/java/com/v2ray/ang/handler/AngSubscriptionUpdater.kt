@@ -124,7 +124,7 @@ object AngSubscriptionUpdater {
                     "✅ [SubUpdate] Подписка '${it.subscription.remarks}' получена через ${cycle.lastVia ?: "direct"} " +
                         "с попытки ${cycle.attempts}; ЧС цикла #${cycle.id} (${cycle.blacklistSize()} нод) сброшена"
                 )
-                com.v2ray.ang.smartpool.SmartPoolManager.onProxiesUpdated(it.guid)
+                com.v2ray.ang.smartpool.SmartPoolManager.onProxiesUpdated()
                 if (MmkvManager.decodeSettingsBool(AppConfig.PREF_GIST_AUTO_SYNC_ENABLED, true)) {
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         com.v2ray.ang.smartpool.gist.GistSyncManager.syncAllFromGist()

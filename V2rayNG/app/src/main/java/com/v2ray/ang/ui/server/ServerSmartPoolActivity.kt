@@ -135,7 +135,7 @@ class ServerSmartPoolActivity : BaseComponentActivity() {
         val config = state.toProfileItem(initialConfig)
         config.subscriptionId = SmartPoolConstants.SMART_POOL_GROUP_ID
         val savedGuid = MmkvManager.encodeServerConfig(editGuid, config)
-        SmartPoolManager.onProxiesUpdated(state.targetSubId)
+        SmartPoolManager.onProxiesUpdated()
         toastSuccess(R.string.toast_success)
         ProfileEditorResult.finishSaved(this, savedGuid, isRunning)
         return true

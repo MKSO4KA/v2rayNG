@@ -94,7 +94,7 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
             subId = subId,
             onLoadingStateChanged = { loading -> setLoading(loading) },
             onUpdated = {
-                SmartPoolManager.onProxiesUpdated(uiState.value.selectedGroupId)
+                SmartPoolManager.onProxiesUpdated()
                 setupGroupTab(forceRefresh = true)
                 refreshSelectedGuid()
             }
@@ -114,7 +114,7 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
 
     /** The background subscription update finished: the profiles of every group changed. */
     private fun onSubscriptionUpdateFinished() {
-        SmartPoolManager.onProxiesUpdated(uiState.value.selectedGroupId)
+        SmartPoolManager.onProxiesUpdated()
         setupGroupTab(forceRefresh = true)
         refreshSelectedGuid()
     }

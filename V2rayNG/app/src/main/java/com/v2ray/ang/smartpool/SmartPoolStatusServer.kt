@@ -338,7 +338,12 @@ class SmartPoolStatusServer(
                 "available" to allNodes.count { it.isAvailable() },
                 "inCooldown" to allNodes.count { !it.isAvailable() },
                 "activeConnections" to balancer.activeConnections.get(),
-                "baselineLatencyMs" to balancer.baselineLatencyMs
+                "baselineLatencyMs" to balancer.baselineLatencyMs,
+                // T15-3 (отчёт 95): раскладка портов и удержанные «старые» ноды — видно, что пул
+                // не «настакан» и портов ровно столько, сколько нод (старые ключи не меняются).
+                "distinctPorts" to allNodes.map { it.localPort }.distinct().size,
+                "stale" to allNodes.count { it.isStale },
+                "duplicatePorts" to allNodes.groupBy { it.localPort }.count { it.value.size > 1 }
             ),
             "memory" to mapOf(
                 "javaHeapMb" to javaHeap,

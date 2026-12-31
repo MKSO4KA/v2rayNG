@@ -1761,3 +1761,204 @@ Android `Application` + тосты/`localizedContext`, как и у апстри
 - Тулчейн/версия приложения (`769` / `2.4.9`) не менялись; `scripts/ui/**`, `AndroidLibXrayLite/**`,
   `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты не тронуты; устройство `ca8fcf7` не трогалось; на
   устройстве партия **не проверялась** (этап 3, отчёт 90).
+
+## Партия 9 (T12-8 подписки, партия C)
+
+Дата: 2026-12-31. Ветка `clean-core-upstream-20261230` @ `48f126ce` (партия 8). Изменения партии —
+**в рабочем дереве, не закоммичены**; коммит и push — оркестратор. Тема: инфо-бокс подписки
+(трафик, срок, ссылки панели) в Compose-карточке подписки + возврат иконок D3
+(`ic_refresh_24dp`, `ic_stopwatch_24dp`).
+
+### 15.1. По каждому SHA партии C
+
+**`b8d13bf5` «Show subscription usage info box (traffic, expiry, support link) on subscription groups
+(#6333)» — перенесено по смыслу (карточка подписки, не плавающая карточка над списком).**
+
+- **Взято:** чистая модель `SubscriptionInfoUiModel` + `buildSubscriptionInfoUiModel(info, nowMillis)`
+  (порог `TRAFFIC_WARNING_FRACTION = 0.9f`, `trafficLow`, `expired`, доля трафика 0..1, `total <= 0` →
+  безлимит) — в нашем новом файле `ui/subscription/SubscriptionInfo.kt` (у апстрима
+  `ui/mobile/main/MainSubscriptionInfo.kt`, удалён апстримом в `591cc251`); Compose-бокс
+  `SubscriptionInfoBox` (трафик `used / total` или `used / Unlimited`, значок и срок/∞, кнопки поддержки
+  и страницы подписки, полоса прогресса 4 dp с `error`-цветом при ≥90 %); `InfoIconButton`
+  (иконка `ic_telegram_24dp` для Telegram-ссылки, иначе `ic_feedback_24dp`; страница — `ic_about_24dp`;
+  `dpadFocusRing()` для пульта); открытие ссылки через `SubscriptionInfoParser.sanitizeLink` +
+  `Utils.openUri` (метод `SubSettingActivity.openSubscriptionLink` — аналог `MainActivity.openSubscriptionLink`
+  из этого коммита); строки `sub_info_open_support`, `sub_info_open_page`, `sub_info_traffic`
+  (`translatable="false"`, `%1$s / %2$s`), `sub_info_unlimited` — en + ru; иконка
+  `res/drawable/ic_refresh_24dp.xml`.
+- **Куда встроено:** карточка подписки `SubSettingActivity` (как у апстрима после `6e9dfe2a`), бокс
+  показывается **только при `usageInfo != null`**; при отсутствии заголовков панели карточка выглядит
+  как раньше (плюс `lastUpdated` в нижней строке, см. 15.1 `6e9dfe2a`).
+- **н/п (и почему):**
+  - плавающая карточка над списком серверов в группе (`MainServerPager`/`MainScreen`: `Box`,
+    `infoHeightPx`, `onSizeChanged`, `padding` списка на высоту карточки) — **у нас её нет и она не
+    добавлялась**: апстрим сам удалил карточку с главного экрана в `591cc251` (issue #6404), итоговое
+    место показа — карточка подписки (`6e9dfe2a`). Наш `ui/main/MainServerPager.kt` не менялся;
+  - `MainAction.OpenSubscriptionLink` + ветка `MainActivity` + `MainContract` — карточки на главном
+    экране нет, ссылки открываются со `SubSettingActivity` (`onOpenLink` → `openSubscriptionLink`),
+    отдельное действие `MainAction` не заводилось;
+  - `MainAction.UpdateGroupSubscription` + `importConfigViaSub(groupId)` в `MainViewModel` — у нас
+    обновление подписки уже единое из партии B (`SubscriptionUpdateViewModel.updateSubscriptionsOnly(subId)`,
+    `MainAction.UpdateSubscriptions` → `updateSubscriptionsOnly(selectedGroupId.ifEmpty { null })`),
+    второй путь не добавлялся;
+  - `GroupMapItem +usageInfo` — было добавлено партией A как заготовка под эту карточку; партией C
+    удалено (см. `591cc251` ниже), т.к. UI читает `SubscriptionItem.usageInfo` напрямую;
+  - `SubscriptionUsageInfo`, `SubscriptionInfoParser` (+`withWebPageFallback`/`sanitizeLink`/`isTelegramLink`),
+    `SubscriptionItem.usageInfo`, `HttpUtil.getUrlContentWithUserAgent(onResponseHeaders)` и
+    `SubscriptionInfoParserTest` — уже в дереве с партии A (отчёт 89 §13), дублей не создавалось.
+
+**`f94e9978` «Info box: show infinity when there is no expiry; keep 'used / total' left-to-right in RTL
+(#6356)» — перенесено.**
+
+- `NO_EXPIRY_SYMBOL = "\u221E"` и `expiryLabel(expireMillis) { ... }`: срок без даты (нет `expire` в
+  заголовке или `expire = 0`) показывается как `∞`, а не пропадает;
+- `figuresStyle = typography.bodySmall.copy(textDirection = TextDirection.Ltr)` для трафика и срока —
+  «used / total» не переворачивается в RTL-локалях (в нашей 9-локальной матрице RTL — `ar`, `fa`,
+  `bqi-rIR`).
+
+**`591cc251` «refactor(ui): remove subscription info card from main screen» — на главном экране н/п,
+часть про `GroupMapItem` взята.**
+
+- **Проверено:** инфо-карточки/`usageInfo` на главном экране у нас **нет и не было** — `MainScreen.kt`,
+  `MainGroupTab.kt`, `MainServerPager.kt`, `MainContract.kt`, `MainActivity.kt` ничего не рисуют и не
+  читают про `usageInfo` (грепом по `usageInfo` в `ui/main` — только `MainViewModel.setupGroupTab`);
+  удалять с экрана нечего.
+- **Взято:** `GroupMapItem` без поля `usageInfo` (файл `dto/GroupMapItem.kt` вернулся к
+  `id`/`remarks`) и `MainViewModel.setupGroupTab` снова строит `GroupMapItem(it.guid, it.subscription.remarks)`
+  — поле из партии A стало мёртвым после того, как бокс переехал в карточку подписки (апстрим удалил его
+  тем же коммитом). `SubscriptionItem.usageInfo` (MMKV `SUB`) остался — его читает `SubSettingActivity`.
+- **н/п:** `MainSubscriptionInfo.kt` и `MainSubscriptionInfoTest.kt` у нас не создавались (бокс сразу
+  лёг в `ui/subscription/SubscriptionInfo.kt`); `TvMainProfiles`/`TvProfileGroup` — TV-контур апстрима,
+  у нас свой (T11); `OpenSubscriptionLink` — см. `b8d13bf5`.
+
+**`6e9dfe2a` «feat(subscription): display traffic info and enhance update flow in SubSettingActivity»
+— перенесено в части отображения; «поток обновления» уже закрыт партией B.**
+
+- **Взято:** карточка подписки перестроена в `Column`: верхняя строка (имя, url в 2 строки, кнопки
+  обновления/поделиться/правки/удаления, свитч) + **инфо-бокс** + нижняя строка `bodySmall` с
+  `lastUpdated` (в апстриме — трафик слева и `lastUpdated` справа в одной строке; у нас трафик и срок
+  живут в боксе, `lastUpdated` — отдельной строкой справа); кнопка обновления подписки переведена с
+  `ic_restore_24dp` на `ic_refresh_24dp` (как в итоговом `SubSettingActivity` апстрима).
+- **Уже есть (партия B), не дублировалось:** `SubscriptionsViewModel.updateSubscriptionsOnly(subId)`
+  вместо прежнего диспетчера `updateSubscriptions()` (апстримный рефактор `updateSubscriptions(subId)`
+  в итоге свёлся к `updateSubscriptionsOnly(subId)` — так в `vm/SubscriptionsViewModel.kt` master и так
+  у нас из `30431ec2`/`bb59a71c`); кнопка обновления одной подписки делает быстрое локальное
+  обновление (`onSubUpdate(guid)` → `updateSubscriptionsOnly(subId)`), а не открывает диалог опций —
+  ровно как в апстриме после `a947749b` (перенесён в партии B).
+- **н/п:** `pendingUpdateSubId` (кнопка подписки открывала диалог опций обновления с предвыбранной
+  подпиской) — это поведение апстрим сам заменил на прямой quick-update в `a947749b` (партия B);
+  `SubscriptionsViewModel.updateSubscriptions(subId)` как отдельный метод — не заводился.
+
+**Иконки D3 (`res/drawable/ic_refresh_24dp.xml`, `res/drawable/ic_stopwatch_24dp.xml`,
+`res/drawable-night/ic_stopwatch_24dp.xml`) — возвращены, сверены с `upstream/master`.**
+
+- `ic_refresh_24dp` — используется кнопкой обновления подписки в `SubSettingActivity` (бывший
+  `ic_restore_24dp`; сам `ic_restore_24dp` остаётся в `NotificationManager` и `SubMimicrySection`);
+  `drawable-night`-варианта у `ic_refresh_24dp` нет и у апстрима (иконка рисуется Compose-`Icon` с
+  тинтом `LocalContentColor`), поэтому и у нас его нет.
+- `ic_stopwatch_24dp` (+ `drawable-night` с белой заливкой) — в апстриме используется только в
+  `ui/tv/main/TvMainTopBar.kt` (TV-топбар апстрима, которого у нас нет), поэтому у нас он стоит
+  **значком срока** в инфо-боксе (`SubscriptionInfoBox`), иначе ресурс дал бы `UnusedResources` и сломал
+  порог линта 287.
+
+### 15.2. Тесты
+
+| Файл | Что проверяет | Тестов |
+|---|---|---|
+| `test/.../ui/subscription/SubscriptionInfoTest.kt` (новый) | `buildSubscriptionInfoUiModel`: доля лимитного трафика (upload+download → `used`, 0.4), безлимит (`total=0` → `totalBytes=0`, `trafficFraction=null`), перерасход (clamp в 1.0 + `trafficLow`), срок `expire` сек → мс и `expired` в прошлом/будущем, `expire=0` → срока нет, `expiryLabel` → `∞` без срока и дата со сроком, перенос `title`/`supportUrl`/`webPageUrl` в модель | +7 |
+
+Compose-рендер бокса и кнопок-ссылок JVM-тестами не покрывается (UI-гейд: проверка на устройстве, этап 3):
+кнопки «поддержка»/«страница подписки» и `∞` — `НЕ ПРОВЕРЕНО` (руками: подписка с заголовками панели →
+карточка в «Подписках» → ссылки открывают браузер/Telegram, без заголовков бокса нет).
+
+### 15.3. Числа (из артефактов)
+
+- **UNIT** `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache` = **142 набора / 872 теста /
+  0 failures / 0 errors / 1 skipped** (BUILD SUCCESSFUL 1m34s; XML
+  `app/build/test-results/testFdroidDebugUnitTest` от 09:36:02 local; было 141/865/0/0/1, **+1 набор,
+  +7 тестов** — `SubscriptionInfoTest`).
+- **Линт** `:app:lintFdroidDebug` = BUILD SUCCESSFUL 37s: `app/build/reports/lint-results-fdroidDebug.txt`
+  (09:46:56 local) — **0 errors / 287 warnings / 2 hints** (порог 287 соблюдён, новых предупреждений
+  нет: ни `UnusedResources` на `ic_refresh_24dp`/`ic_stopwatch_24dp`/`sub_info_*`, ни
+  `ModifierParameter` в `SubscriptionInfo.kt`; повторный прогон после добора — тот же артефакт).
+- **APK** `:app:assembleFdroidDebug :app:assembleTvDebug` = BUILD SUCCESSFUL 4m01s (версия `2.4.9`):
+  - fdroid: `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` — **34 215 968 Б**, 09:57:05 local, `versionCode`
+    **5076901** (`output-metadata.json`: universal 5076900, arm64-v8a 5076901, armeabi-v7a 5076902,
+    x86_64 5076903, x86 5076904; universal 79 643 749 Б);
+  - tv: `v2rayNG_2.4.9_arm64-v8a.apk` — **34 215 868 Б**, 10:00:25 local, `versionCode` **4000769**
+    (все ABI; universal 79 643 653 Б).
+  - К партии 8 (34 214 861 / 34 214 781 Б) — **+1 107 / +1 087 Б**: три новых drawable и новый
+    `SubscriptionInfo.kt` с Compose-боксом.
+- **Грепы 7 запретов clean-core** по **367 добавленным строкам** (10 файлов: `git diff -U0` +
+  5 новых): `POLICYGROUP|policyGroup`, `res/layout`, `Binding`, `BaseActivity`, `V2RayVpnService`,
+  `V2rayConfigManager`, `V2RayServiceManager`, `DIAG`, `VpnService.protect`, `println(` — **0**.
+- **Обвязка T10** `C:\Python314\python.exe -m unittest discover -s scripts\ui -p "test_app_ui.py"` =
+  **Ran 103 tests in 9.671s — OK** (`scripts/ui/**` не тронуты).
+
+### 15.4. Отклонения и решения
+
+- **Место бокса — карточка подписки `SubSettingActivity`, а не плавающая карточка над списком серверов:**
+  взято итоговое решение апстрима (`591cc251` убрал карточку с главного экрана, `6e9dfe2a` вывел трафик
+  в карточку подписки); наша плавающая карточка не создавалась, `MainScreen`/`MainGroupTab`/
+  `MainServerPager` не менялись.
+- **`Profile-Title` (`SubscriptionInfoUiModel.title`) в боксе не выводится:** имя подписки (`remarks`)
+  уже стоит заголовком карточки; поле перенесено в модель (тест), чтобы не дублировать заголовок.
+- **`Profile-Web-Page-Url` с откатом на URL подписки** (`SubscriptionInfoParser.withWebPageFallback`)
+  применяется в карточке подписки (в апстриме — в `MainViewModel` при сборке `GroupMapItem`): если
+  панель не прислала страницу, кнопка «Открыть страницу подписки» ведёт на сам URL подписки (3x-ui/
+  Marzban отдают по нему страницу аккаунта).
+- **Нижняя строка карточки:** у апстрима `traffic` и `lastUpdated` в одной строке; у нас трафик, срок и
+  ссылки — в `SubscriptionInfoBox`, `lastUpdated` — отдельной строкой `bodySmall` справа (визуальная
+  раскладка, смысл тот же; `lastUpdated` больше не в левой колонке `bodyMedium`).
+- **`GroupMapItem.usageInfo` удалено** (часть `591cc251`): поле партии A стало мёртвым — UI читает
+  `SubscriptionItem.usageInfo`. В `docs/state/t12.md`/§13 отчёта оно упоминается как сделанное в
+  партии A; здесь пометка, что поле снято.
+- **Значок `ic_stopwatch_24dp` в инфо-боксе** (см. 15.1) — осознанное отличие от апстрима: у него
+  иконка живёт в TV-топбаре, которого у нас нет.
+- **Строки — только en + ru** (`sub_info_*`); остальные 7 локалей получат английский фолбэк (у апстрима
+  переведены все; Q-7 — переводы не берём).
+
+### 15.5. Риски
+
+- **Тексты и переносы в карточке подписки на узких экранах:** трафик + `∞`/дата + две кнопки-ссылки в
+  одной строке; при длинных значениях трафик обрезается (`TextOverflow.Ellipsis`), кнопки и срок
+  остаются. Визуально проверить на устройстве (телефон/ТВ-пульт: фокус `dpadFocusRing` на кнопках
+  ссылок).
+- **Новые фокусируемые элементы в списке подписок** (2 кнопки-ссылки на подписку с `usageInfo`) — на
+  ТВ-пульте меняется порядок обхода фокуса в карточке; проверить на устройстве вместе с T11-сценарием
+  «Подписки».
+- **Данные `usageInfo` появляются только после обновления подписки с прямым 2xx-ответом** (партия A:
+  запись по `usageInfoHeadersSeen`); до первого обновления бокса нет — это ожидаемо, не баг.
+- **`SubscriptionInfoParser.withWebPageFallback`** подставляет URL подписки в кнопку «страница»: URL
+  содержит токен подписки — так же, как у апстрима (браузер панели ожидает его в адресе).
+- **Открытие ссылок** идёт через `sanitizeLink` (`http`/`https`/`tg`) — как у апстрима; `Utils.openUri`
+  ловит `ActivityNotFoundException`.
+
+### 15.6. Что переносится дальше
+
+- **T12-9** — правила/DNS сверх U1 (`71631de1`, `43c8b43e`, `a2f558da`, `5356020c`, `58fd1382`,
+  `6e3945ec` — фильтр dropdown в нашем `FormFields.kt`; наш редактор правил живёт вне `ui/routing/**`,
+  поэтому перенос ручной).
+- **T12-10** — сужено (аддендум §6 п.8): `acd876d0` (Base64-декодер в `util/Base64Util.kt`) +
+  `c5d9141f` (свести `Base64Util` с нашим `EncodingUtils`/`Utils`) + опционально `c4d3edd5` (Language
+  enum, Q-7); geo-ассеты (`geoip`/`geosite`, `GEO_FILES_SOURCES`, `UserAsset`) — осознанный пропуск по
+  правилу владельца, **не возвращать**.
+- **T12-11** — `hev-socks5-tunnel` 2.18.0 → 2.21.0 (91 коммит; ключи `conf/main.yml`: two-stage UDP
+  timeout, offloads; приёмка: указатель сабмодуля + прогон T1/T9).
+- **Не взятые кандидаты** (остаются в списке): `904c9ace`, `35976757`, опционально `eed5e2d7`,
+  `eedb287c`, `4ea9bd95`.
+
+### 15.7. Состояние для следующего агента
+
+- Изменения партии 9 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `48f126ce`): `M` — `ui/subscription/SubSettingActivity.kt`, `dto/GroupMapItem.kt`,
+  `ui/main/MainViewModel.kt`, `res/values/strings.xml`, `res/values-ru/strings.xml`; новые —
+  `ui/subscription/SubscriptionInfo.kt`, `test/.../ui/subscription/SubscriptionInfoTest.kt`,
+  `res/drawable/ic_refresh_24dp.xml`, `res/drawable/ic_stopwatch_24dp.xml`,
+  `res/drawable-night/ic_stopwatch_24dp.xml`; плюс этот отчёт и `docs/state/t12.md`.
+- Числа на этом состоянии: UNIT **142/872/0/0/1**; линт **0 errors / 287 warnings / 2 hints**; APK
+  **fdroid arm64 34 215 968 Б (vc 5076901), tv arm64 34 215 868 Б (vc 4000769)**; `test_app_ui.py`
+  **103 OK**; грепы запретов 0 (**367** добавленных строк).
+- Не тронуты: тулчейн, версия приложения (`769` / `2.4.9`), `scripts/ui/**`, `AndroidLibXrayLite/**`,
+  `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты; устройство `ca8fcf7` не трогалось; на устройстве
+  партия **не проверялась** (этап 3, отчёт 90).

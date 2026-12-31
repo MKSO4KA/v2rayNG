@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.subscription
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +46,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SubscriptionInfoParser
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.ui.compose.DeleteConfirmDialog
@@ -71,6 +73,7 @@ class SubSettingActivity : BaseComponentActivity() {
             onBackClick = { finish() },
             onAddClick = { startActivity(Intent(this, SubEditActivity::class.java)) },
             onSubUpdate = { subId -> viewModel.updateSubscriptionsOnly(subId) },
+            onOpenLink = { url -> openSubscriptionLink(url) },
             onEditSub = { subId -> startActivity(Intent(this, SubEditActivity::class.java).putExtra("subId", subId)) },
             onRemoveSub = { subId -> viewModel.remove(subId) },
             onShareQRCode = viewModel::shareQRCode,
@@ -79,6 +82,12 @@ class SubSettingActivity : BaseComponentActivity() {
                 toast(getString(R.string.toast_success))
             }
         )
+    }
+
+    private fun openSubscriptionLink(url: String) {
+        // Links come from a remote panel, so only http(s) and tg:// are ever handed to ACTION_VIEW.
+        val safeUrl = SubscriptionInfoParser.sanitizeLink(url) ?: return
+        Utils.openUri(this, safeUrl)
     }
 
     override fun onResume() {
@@ -94,6 +103,7 @@ fun SubSettingScreen(
     onBackClick: () -> Unit,
     onAddClick: () -> Unit,
     onSubUpdate: (String?) -> Unit,
+    onOpenLink: (String) -> Unit,
     onEditSub: (String) -> Unit,
     onRemoveSub: (String) -> Unit,
     onShareQRCode: (String) -> Unit,
@@ -163,60 +173,85 @@ fun SubSettingScreen(
             itemsIndexed(items = subscriptions, key = { _, item -> item.guid }) { index, subCache ->
                 ReorderableItem(reorderableState, key = subCache.guid) { isDragging ->
                     ReorderableListItem(scope = this, isDragging = isDragging) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = subCache.subscription.remarks, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (subCache.subscription.url.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(text = subCache.subscription.url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(text = Utils.formatTimestamp(subCache.subscription.lastUpdated), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
-                                Row {
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = subCache.subscription.remarks, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (subCache.subscription.url.isNotEmpty()) {
-                                        IconButton(onClick = { onSubUpdate(subCache.guid) }) {
-                                            Icon(painter = painterResource(R.drawable.ic_restore_24dp), contentDescription = stringResource(R.string.title_sub_update))
-                                        }
-                                        IconButton(onClick = { shareTarget = Pair(subCache.guid, subCache.subscription.url) }) {
-                                            Icon(painter = painterResource(R.drawable.ic_share_24dp), contentDescription = stringResource(R.string.acc_share_subscription))
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = { onEditSub(subCache.guid) },
-                                        modifier = Modifier
-                                            .then(
-                                                if (index == 0) Modifier.focusRequester(firstRowFocusRequester)
-                                                else Modifier
-                                            )
-                                            .dpadFocusRing()
-                                    ) {
-                                        Icon(painter = painterResource(R.drawable.ic_edit_24dp), contentDescription = stringResource(R.string.acc_edit))
-                                    }
-                                    IconButton(onClick = {
-                                        if (confirmRemove) removeTarget = SubscriptionDeleteTarget(subCache.guid, subCache.subscription.remarks)
-                                        else onRemoveSub(subCache.guid)
-                                    }) {
-                                        Icon(painter = painterResource(R.drawable.ic_delete_24dp), contentDescription = stringResource(R.string.acc_delete))
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(text = subCache.subscription.url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                if (subCache.subscription.url.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Switch(
-                                        checked = subCache.subscription.enabled,
-                                        onCheckedChange = {
-                                            val updated = subCache.subscription.copy()
-                                            updated.enabled = it
-                                            viewModel.update(subCache.guid, updated)
-                                        },
-                                        modifier = Modifier.scale(0.7f),
-                                        colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onSecondary, checkedTrackColor = MaterialTheme.colorScheme.secondary)
-                                    )
+                                Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
+                                    Row {
+                                        if (subCache.subscription.url.isNotEmpty()) {
+                                            IconButton(onClick = { onSubUpdate(subCache.guid) }) {
+                                                Icon(painter = painterResource(R.drawable.ic_refresh_24dp), contentDescription = stringResource(R.string.title_sub_update))
+                                            }
+                                            IconButton(onClick = { shareTarget = Pair(subCache.guid, subCache.subscription.url) }) {
+                                                Icon(painter = painterResource(R.drawable.ic_share_24dp), contentDescription = stringResource(R.string.acc_share_subscription))
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onEditSub(subCache.guid) },
+                                            modifier = Modifier
+                                                .then(
+                                                    if (index == 0) Modifier.focusRequester(firstRowFocusRequester)
+                                                    else Modifier
+                                                )
+                                                .dpadFocusRing()
+                                        ) {
+                                            Icon(painter = painterResource(R.drawable.ic_edit_24dp), contentDescription = stringResource(R.string.acc_edit))
+                                        }
+                                        IconButton(onClick = {
+                                            if (confirmRemove) removeTarget = SubscriptionDeleteTarget(subCache.guid, subCache.subscription.remarks)
+                                            else onRemoveSub(subCache.guid)
+                                        }) {
+                                            Icon(painter = painterResource(R.drawable.ic_delete_24dp), contentDescription = stringResource(R.string.acc_delete))
+                                        }
+                                    }
+                                    if (subCache.subscription.url.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Switch(
+                                            checked = subCache.subscription.enabled,
+                                            onCheckedChange = {
+                                                val updated = subCache.subscription.copy()
+                                                updated.enabled = it
+                                                viewModel.update(subCache.guid, updated)
+                                            },
+                                            modifier = Modifier.scale(0.7f),
+                                            colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onSecondary, checkedTrackColor = MaterialTheme.colorScheme.secondary)
+                                        )
+                                    }
                                 }
+                            }
+                            val usageInfo = subCache.subscription.usageInfo
+                            if (usageInfo != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                val info = remember(usageInfo, subCache.subscription.url) {
+                                    SubscriptionInfoParser.withWebPageFallback(usageInfo, subCache.subscription.url)
+                                }
+                                val infoModel = remember(info) { buildSubscriptionInfoUiModel(info, System.currentTimeMillis()) }
+                                SubscriptionInfoBox(
+                                    model = infoModel,
+                                    onOpenLink = onOpenLink,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Text(
+                                    text = Utils.formatTimestamp(subCache.subscription.lastUpdated),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

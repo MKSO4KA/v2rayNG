@@ -583,4 +583,9 @@
     <string name="server_lab_mux_xudp_max_reuse_times">XUDP max reuse times</string>
     <string name="server_lab_mux_xudp_proxy_udp443">Handling of UDP/443 in mux tunnel</string>
 
+    <string name="sub_info_open_support">Open support link</string>
+    <string name="sub_info_open_page">Open subscription page</string>
+    <string name="sub_info_traffic" translatable="false">%1$s / %2$s</string>
+    <string name="sub_info_unlimited">Unlimited</string>
+
 </resources>

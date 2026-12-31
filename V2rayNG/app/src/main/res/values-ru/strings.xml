@@ -565,4 +565,8 @@
     <string name="server_lab_mux_xudp_max_reuse_times">Макс. число повторных использований XUDP</string>
     <string name="server_lab_mux_xudp_proxy_udp443">Обработка UDP/443 в мультиплексном туннеле</string>
 
+    <string name="sub_info_open_support">Открыть ссылку поддержки</string>
+    <string name="sub_info_open_page">Открыть страницу подписки</string>
+    <string name="sub_info_unlimited">Без ограничений</string>
+
 </resources>

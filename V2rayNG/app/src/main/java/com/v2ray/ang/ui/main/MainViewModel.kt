@@ -188,7 +188,7 @@ class MainViewModel(application: Application, private val dataSource: MainDataSo
         return viewModelScope.launch(ioDispatcher) {
             if (forceRefresh) groupManager.clearCache()
             val groups = groupManager.getSubscriptions().map {
-                GroupMapItem(it.guid, it.subscription.remarks, it.subscription.usageInfo)
+                GroupMapItem(it.guid, it.subscription.remarks)
             }
             val selectedGroup = groupManager.resolveSelectedGroup(groups, uiState.value.selectedGroupId)
             _uiState.update { it.copy(groups = groups, selectedGroupId = selectedGroup, selectedGuid = dataSource.getSelectServer()) }

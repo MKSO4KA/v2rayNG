@@ -1962,3 +1962,200 @@ Compose-рендер бокса и кнопок-ссылок JVM-тестами 
 - Не тронуты: тулчейн, версия приложения (`769` / `2.4.9`), `scripts/ui/**`, `AndroidLibXrayLite/**`,
   `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты; устройство `ca8fcf7` не трогалось; на устройстве
   партия **не проверялась** (этап 3, отчёт 90).
+
+## Партия 10 (T12-9 правила/DNS сверх U1)
+
+Партия начата на ветке `clean-core-upstream-20261230` @ `64e232a9` (дерево чистое). Изменения —
+**в рабочем дереве, не закоммичены**: 1 изменённый файл, 1 новый тест, плюс этот отчёт и
+`docs/state/t12.md`.
+
+### 16.1. Главный вывод: подсистемы, которую правят 5 из 6 SHA, в clean-core нет
+
+Все пять «правиловых» коммитов T12-9 (`71631de1`, `43c8b43e`, `a2f558da`, `5356020c`, `58fd1382`)
+правят **апстримный редактор routing-ruleset'ов**. В clean-core этой подсистемы нет — она удалена
+в clean-core-рефакторинге `2bf20b3b` («refactor(core, build): restructure V2rayNG core builders…») и
+в форке отсутствует целиком (проверено `git`-командами на `64e232a9`):
+
+| Проверка | Результат |
+|---|---|
+| `git ls-files …/dto/entities/RulesetItem.kt` | **0** (файла нет) |
+| `git ls-files …/enums/RoutingType.kt` | **0** (файла нет) |
+| `git ls-files …/ui/routing/*`, `…/ui/mobile/*`, `…/vm/*` | **0 / 0 / 0** (каталогов нет) |
+| `git ls-files …/assets/custom_routing*` (пресеты `WHITE/BLACK/GLOBAL/…`) | **0** |
+| `git grep -i -E "RoutingType\|RulesetItem\|encodeRoutingRulesets\|decodeRoutingRulesets\|getPresetRoutingRulesets\|resetRoutingRulesets\|RoutingSettingsViewModel" -- V2rayNG/app/src/main` | **0 совпадений** |
+| `handler/SettingsManager.kt` | только `routingRulesetsBypassLan()` — читает `PREF_VPN_BYPASS_LAN`, к ruleset-редактору отношения не имеет |
+| `handler/MmkvManager.kt` | `encode/decodeRoutingRulesets` отсутствуют |
+| `ui/settings/*` (6 файлов) | экрана правил роутинга нет; «редактор правил» в форке — это P9-экран авто-групп `ui/subscription/AutoGroupRules*.kt` (своя модель `dto/entities/AutoGroupRule.kt`, свой `withIds` в `AutoGroupRulesPlan`) |
+
+Почему **не возвращаем** подсистему в этой партии:
+
+1. Ограничение заказчика «ничего из удалённого возвращать нельзя» — так уже зафиксировано в отчёте 02
+   §4.1: «Вводить удалённый master-класс `RulesetItem` запрещено ограничением заказчика». Тот же
+   вывод в отчёте 42 §2 п.2: «В clean-core нет редактора routing-ruleset'ов… Расширять форк новым
+   типом правил в этом батче было бы выходом за рамки (частый запрет „не восстанавливать
+   clean-core“: ruleset-редактор и `res/layout`-UI — из удалённого набора)».
+2. Возврат — это не «два файла», а целая подсистема: `RulesetItem` + `RoutingType` + пресеты
+   `assets/custom_routing_{white,black,global,white_iran,white_russia}.json` + хранилище в
+   `MmkvManager` + `SettingsManager.resetRoutingRulesets*/getPresetRoutingRulesets/saveRoutingRuleset` +
+   Compose-экраны списка/редактирования правил + строки во всех локалях + `PREF_ROUTING_DOMAIN_STRATEGY`
+   и `routing_domain_strategy` в `arrays.xml`. Это **L** и отдельная задача, а не T12-9 (**M**).
+3. Без экрана и импорта перенесённые функции были бы мёртвым кодом: `ensureUniqueIds()` не вызывался
+   бы ниоткуда, `resetRoutingRulesets*` — тоже (импорт правил возможен только из UI/буфера/QR).
+4. Наши правила/DNS-инварианты от этого не страдают: `CoreConfigManager.configureRouting`
+   (Gist-blacklist → `add(0,…)`, `PRIVATE_IP`, `CoreDirectSocks.prependRule` с `socks-10807` на
+   индексе 0), `CoreConfigDnsBuilder` (в т.ч. `routingRegionFromRulesets`), `SmartPoolConfigBuilder`
+   (порядок правил T3-паков) — **не тронуты вообще**, ни одной строки.
+
+### 16.2. По каждому SHA
+
+| SHA | Что делает у апстрима | Статус | Почему |
+|---|---|---|---|
+| `71631de1` | «Keep routing rule IDs unique after import (#6530)»: `RulesetItem.kt` +`ensureUniqueIds()`, вызов в `SettingsManager.resetRoutingRulesetsCommon`, `reload()` в `RoutingSettingsViewModel` | **н/п** | нет `RulesetItem`, `resetRoutingRulesets*`, `MmkvManager`-хранилища и самого экрана (§16.1); аналог в форке уже есть для авто-групп: `AutoGroupRulesPlan.withIds(stored){Utils.getUuid()}` + `AutoGroupRulesViewModel.load()` (P9) |
+| `43c8b43e` | «support importing rulesets from network URL in clipboard and QR code»: `URLUtil.isNetworkUrl` → `HttpUtil.getUrlContent` → фолбэк через прокси (`httpPort`+socks-креды) → `resetRoutingRulesets(content)` | **н/п** | нет ни импорта ruleset'ов, ни `ui/routing/RoutingSettingsViewModel` (у нас нет `vm/**`); импорт подписок/ссылок из буфера и QR у нас свой (`MainImportMenu`, `UrlSchemeActivity`, `AngConfigBatchImporter`) и в этой партии не менялся |
+| `a2f558da` | «Report failed routing rule imports and preset writes (#6629)»: `resetRoutingRulesets*` возвращают `List<RulesetItem>?` вместо `Boolean`, `ensureActive()` до фолбэка на прокси и перед заменой правил, `finishImport(saved)`, блокировка правок на время импорта, `ReorderableListItem(dragEnabled=)`, `reorderableDragHandle(enabled=)` | **н/п** (кроме одной пригодной крупицы, см. ниже) | всё это — про `SettingsManager.resetRoutingRulesets*` и экран `RoutingSettingScreen` (`ui/mobile/**`), которых нет. Крупица `ui/compose/Components.kt` (`reorderableDragHandle(enabled: Boolean = true)` + `ReorderableListItem(dragEnabled: Boolean = true)`) **не взята**: в форке нет ни одного списка, который блокируется на время импорта, — параметры остались бы без потребителя (кандидат «на будущее», если появится экран с импортом) |
+| `5356020c` | «Recover when storage rejects a routing rule list edit (#6611)»: `check(saved)` после `MmkvManager.encodeRoutingRulesets(snapshot)` + откат `reloadInBackground()` при отказе | **н/п** | `encodeRoutingRulesets`, `publishRuleEdits`, `RoutingSettingsViewModel` в форке отсутствуют. Общий принцип «отказ хранилища → показать ошибку и не оставлять UI в неправде» в форке уже соблюдён в P9-редакторе (`AutoGroupRulesViewModelTest.aStorageThatCannotWriteKeepsTheRulesAndReportsIt`) и в партиях 7–8 (`saveSubscription` возвращает `Boolean`) |
+| `58fd1382` | «Preserve unchanged domains in the phone routing editor (#6595)»: `resolveRoutingDomains(text, original)` — не парсить заново строку домейнов, в которой сохранённое regexp может содержать запятую | **н/п** | файл `ui/mobile/RoutingEditActivity.kt` в форке отсутствует (`ui/mobile/**` — drop-list партии 1), аналога «поля домейнов через запятую» в наших экранах нет (у авто-групп домен — одно regexp-поле `AutoGroupRule.regex`, оно не split'ится). При возврате редактора правил (отдельное решение) правку нужно взять в тот же батч |
+| `6e3945ec` | «Filter editable dropdown options by typed text (#6390)»: фильтр опций редактируемого dropdown'а по набранному тексту + авто-открытие меню при вводе, тест `FormFieldsTest` | **перенесено** (адаптировано к нашему `FormFields.kt`) | наш `ui/compose/FormFields.kt` есть, потребитель тоже: `FormDropdownField(editable = true)` в `ui/subscription/SubEditActivity.kt:349,358` (поля `prevProfile`/`nextProfile` — подсказки имён профилей цепочки) — ровно тот сценарий #6389, ради которого коммит и делался |
+
+### 16.3. `6e3945ec` — что именно изменено
+
+`V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/FormFields.kt` (+30/−2):
+
+- импорт `androidx.compose.runtime.remember`;
+- `val visibleOptions = remember(value, options, editable) { if (editable) filterDropdownOptions(options, value) else options }`;
+- `onValueChange` редактируемого поля: после `onValueChange(it)` —
+  `expanded = filterDropdownOptions(options, it).isNotEmpty()` (меню открывается по вводу, если есть
+  совпадение, и закрывается, если совпадений нет — пустое меню не показывается);
+- меню перечисляет `visibleOptions` вместо `options`;
+- новая `internal fun filterDropdownOptions(options: List<String>, query: String): List<String>`:
+  пустой (или из одних пробелов) запрос и запрос, точно равный одной из опций, возвращают **весь**
+  список (поле остаётся обычным пикером); иначе — опции, содержащие `query.trim()` в любом месте без
+  учёта регистра, в исходном порядке.
+
+Поведение нередактируемых dropdown'ов (`editable = false`, 29 вызовов в 14 файлах) не изменилось:
+фильтр применяется только при `editable = true`. Никаких `res/layout`, `*Binding`, RecyclerView —
+только Compose.
+
+### 16.4. Файлы партии 10
+
+| Файл | Что |
+|---|---|
+| `V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/FormFields.kt` | **M** (+30/−2) — фильтр опций редактируемого dropdown'а (`6e3945ec`) |
+| `V2rayNG/app/src/test/java/com/v2ray/ang/ui/compose/FormFieldsTest.kt` | **новый** (44 строки) — 7 JVM-тестов `filterDropdownOptions` |
+
+Не тронуто (проверено `git status` / `git diff --stat`): `core/CoreConfigManager.kt`,
+`core/CoreConfigDnsBuilder.kt`, `core/CoreConfigContextBuilder.kt`, `handler/SettingsManager.kt`,
+`handler/MmkvManager.kt`, `smartpool/**` (`SmartPoolConfigBuilder`), `ui/settings/**`,
+`ui/main/**`, `ui/subscription/**`, строки/ресурсы, тулчейн, версия приложения, `scripts/ui/**`,
+`AndroidLibXrayLite/**`, `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты.
+
+### 16.5. Тесты
+
+- Новый набор `test/java/com/v2ray/ang/ui/compose/FormFieldsTest.kt` (JUnit 5, чистый JVM), 7 тестов:
+  `blank query keeps every option`, `exact match keeps every option so the field still browses`,
+  `query from the middle matches`, `every matching option is kept in its original order`,
+  `query ignores case`, `query is trimmed before matching`, `unmatched query keeps nothing`.
+  Перенос теста апстрима построчно (только имена методов — в стиле форка, backticks).
+- Регресс правил/DNS (не менялись, прогнаны в общем прогоне): `CoreConfigDnsRegionTest`,
+  `CoreConfigProcessRuleTest`, `SmartPoolConfigBuilderRoutingPackTest`, `JsonUtilTest`,
+  `AutoGroupRulesViewModelTest`/`AutoGroupRulesPlanTest` — все PASSED.
+
+### 16.6. Числа партии 10 (из артефактов)
+
+- **UNIT** `:app:testFdroidDebugUnitTest --rerun-tasks --no-build-cache --console=plain` (каталог
+  `test-results/testFdroidDebugUnitTest` предварительно удалён) = **BUILD SUCCESSFUL 2m02s**; XML
+  (`app/build/test-results/testFdroidDebugUnitTest/*.xml`, 10:28:21 local) = **143 набора / 879 тестов
+  / 0 failures / 0 errors / 1 skipped** (было 142/872 → **+1 набор / +7 тестов**; порог ≥142/≥872
+  выполнен).
+- **Линт** `:app:lintFdroidDebug --console=plain` = **BUILD SUCCESSFUL 2m29s**;
+  `app/build/reports/lint-results-fdroidDebug.txt` (10:31:18 local) = **0 errors / 287 warnings /
+  2 hints** (порог warnings ≤287 соблюдён; упоминаний `FormFields` в отчёте нет — новых
+  предупреждений партия не добавила).
+- **APK** `:app:assembleFdroidDebug :app:assembleTvDebug --console=plain` = **BUILD SUCCESSFUL 32s**
+  (инкрементально; `dexBuilderFdroidDebug`/`mergeProjectDexFdroidDebug`/`packageFdroidDebug` и
+  tv-аналоги исполнились, не UP-TO-DATE):
+  - `fdroid/debug/v2rayNG_2.4.9-fdroid_arm64-v8a.apk` — **34 215 968 Б**, 10:32:25; `output-metadata.json`
+    fdroid: `versionName 2.4.9`, `versionCode 5076900` (базовый; arm64-сплит — 5076901, как в
+    партиях 8–9), `outputFile v2rayNG_2.4.9-fdroid_universal.apk` (79 643 749 Б);
+  - `tv/debug/v2rayNG_2.4.9_arm64-v8a.apk` — **34 215 868 Б**, 10:32:41; `output-metadata.json` tv:
+    `versionName 2.4.9`, `versionCode 4000769`; universal 79 643 653 Б.
+  - Символ проверен в артефакте: `filterDropdownOptions` найден в dex внутри
+    `v2rayNG_2.4.9-fdroid_arm64-v8a.apk` (размеры совпали с партией 9 — совпадение, dex пересобран,
+    mtime APK новые).
+- **Грепы 7 запретов clean-core по добавленным строкам** (`git diff` `FormFields.kt` +90.. строк и
+  новый `FormFieldsTest.kt`, всего **79** добавленных строк): `POLICYGROUP` 0, `policyGroup` 0,
+  `res/layout` 0, `Binding` 0, `BaseActivity` 0, `V2RayVpnService` 0, `V2rayConfigManager` 0,
+  `V2RayServiceManager` 0, `DIAG` 0, `protect(` 0, `println(` 0 — **итого 0**.
+- **Обвязка T10**: `python -m unittest discover -s E:\v2rayNG\scripts\ui -p "test_app_ui.py"` →
+  **Ran 103 tests in 10.567s — OK** (каталог `scripts/ui/**` не менялся).
+
+### 16.7. Отклонения и решения (нужно подтверждение оркестратора/владельца)
+
+1. **Пять из шести SHA T12-9 помечены «н/п»** — их подсистема (редактор routing-ruleset'ов) удалена
+   в clean-core и по ограничению «ничего из удалённого не возвращаем» не восстанавливается
+   (§16.1). Это **не** «перенесено в партию 11»: переносить нечего, пока не принято отдельное
+   решение вернуть подсистему. Если решение будет «вернуть» — это отдельная задача **L**:
+   `RulesetItem` (+`ensureUniqueIds` из `71631de1`), `RoutingType`, 5 пресетов
+   `assets/custom_routing_*.json`, `MmkvManager.encode/decodeRoutingRulesets`,
+   `SettingsManager.resetRoutingRulesets*/getPresetRoutingRulesets/saveRoutingRuleset` в редакции
+   `a2f558da`, `ui/routing` Compose-экраны (список + редактор) с `ensureActive()` и
+   `resolveRoutingDomains` (`58fd1382`), импорт по URL из буфера/QR (`43c8b43e`), откат при отказе
+   хранилища (`5356020c`), блокировка правок на время импорта (`a2f558da` + `Components.kt`
+   `dragEnabled`), `PREF_ROUTING_DOMAIN_STRATEGY`/`routing_domain_strategy`, строки en+ru; и только
+   потом — все шесть SHA одним батчем. Оценка: **L** (2–3 партии), риск **высокий** (это ровно та
+   зона T3-паков/`add(0,…)`, которую сейчас никто не трогает).
+2. **`ui/compose/Components.kt` (`reorderableDragHandle(enabled=)`/`ReorderableListItem(dragEnabled=)`)
+   из `a2f558da` не взят** — без блокируемого списка это параметры без потребителя. Кандидат на
+   возврат вместе с экраном импорта (см. п.1).
+3. **`enums/RoutingType.kt` / `dto/entities/RulesetItem.kt` не возвращались** — сверено: в дереве их
+   нет (`git ls-files` = 0); вопрос `policyGroup`/`POLICYGROUP`/`BalancerStrategyType` не возникает
+   (в апстримной версии `RulesetItem` на `49a17b3d` их и нет; `BalancerStrategyType` в форке
+   отсутствует и не возвращается).
+4. **Порядок приоритетов партии соблюдён не буквально:** по приоритету первым шёл `71631de1`, но он
+   н/п (§16.2), поэтому фактически перенесён единственный применимый пункт — `6e3945ec` (последний в
+   списке приоритетов).
+
+### 16.8. Риски
+
+- **Редактируемый dropdown (`SubEditActivity`, поля «прошлый/следующий профиль») теперь открывает
+  меню при вводе.** На устройстве не проверялось (этап 3): нужно убедиться, что на узком экране
+  меню с отфильтрованными подсказками не перекрывает поле ввода неудобно, и что ввод произвольного
+  имени (не из списка) не мешает сохранить подписку (меню просто закрыто, `prevProfile`/`nextProfile`
+  принимают любое значение).
+- **D-pad/ТВ:** фильтр срабатывает только при `editable = true` (2 вызова в `SubEditActivity`);
+  остальные 29 вызовов `FormDropdownField` идут с `editable = false` — обход фокуса на ТВ-пульте не
+  менялся. Но клавиатурный ввод на ТВ в этих двух полях теперь тоже открывает меню — проверить в
+  Т11-сценарии «Подписки».
+- **Подсистема правил осталась без upstream-исправлений** (`71631de1`, `a2f558da`, `5356020c`,
+  `58fd1382`, `43c8b43e`): практического риска нет, потому что в форке нет ни редактора, ни импорта
+  ruleset'ов, но при будущем возврате редактора эти пять коммитов нужно взять **до** первого релиза
+  с редактором.
+
+### 16.9. Что переносится дальше
+
+- **T12-10** — Base64/Language: `acd876d0` (`util/Base64Util.kt` — файл уже в дереве с партии 1,
+  сверить с `EncodingUtils`), `c5d9141f` (свести `Base64Util` с нашим `EncodingUtils`/`Utils`);
+  опционально `c4d3edd5` (Language enum, Q-7); geo-ассеты (`geoip`/`geosite`, `GEO_FILES_SOURCES`,
+  `UserAsset`) — **осознанный пропуск по правилу владельца, не возвращать**.
+- **T12-11** — `hev-socks5-tunnel` 2.18.0 → 2.21.0 (91 коммит; приёмка: указатель сабмодуля + прогон
+  T1/T9 на устройстве).
+- **Решение по редактору routing-ruleset'ов** (см. §16.7 п.1) — за владельцем/оркестратором: либо
+  «не возвращаем» (тогда 5 SHA T12-9 закрываются как н/п навсегда), либо отдельная задача **L**.
+- **Не взятые кандидаты** (остаются в списке): `904c9ace`, `35976757`, опционально `eed5e2d7`,
+  `eedb287c`, `4ea9bd95`.
+
+### 16.10. Состояние для следующего агента
+
+- Изменения партии 10 — **в рабочем дереве, не закоммичены** (ветка `clean-core-upstream-20261230`
+  @ `64e232a9`): `M` — `ui/compose/FormFields.kt` (+30/−2); новый —
+  `test/.../ui/compose/FormFieldsTest.kt`; плюс этот отчёт (§16) и `docs/state/t12.md`
+  («Этап 2 (отчёт 89) — партия 10»).
+- Числа на этом состоянии: UNIT **143/879/0/0/1**; линт **0 errors / 287 warnings / 2 hints**; APK
+  **fdroid arm64 34 215 968 Б (vc 5076901, metadata 5076900), tv arm64 34 215 868 Б (vc 4000769)**
+  (2.4.9); `test_app_ui.py` **103 OK**; грепы запретов 0 (**79** добавленных строк).
+- Не тронуты: тулчейн, версия приложения (`769` / `2.4.9`), правила/DNS-билдеры
+  (`CoreConfigManager.configureRouting`, `CoreConfigDnsBuilder`, `SmartPoolConfigBuilder`),
+  `scripts/ui/**`, `AndroidLibXrayLite/**`, `hev-socks5-tunnel/**`, `.gitignore`, geo-ассеты;
+  устройство `ca8fcf7` не трогалось; на устройстве партия **не проверялась** (этап 3, отчёт 90).
+- Дальше по плану: **T12-10** (Base64) → **T12-11** (`hev-socks5-tunnel` 2.21.0) → приёмка этапа 3
+  (отчёт 90).

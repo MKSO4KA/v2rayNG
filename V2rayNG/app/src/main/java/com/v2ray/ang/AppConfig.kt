@@ -200,6 +200,9 @@ object AppConfig {
     const val MSG_SUB_UPDATE_CANCEL = 81
     const val MSG_SUB_UPDATE_FINISH = 82
 
+    /** T15-D1 (отчёт 97): «обновление подписки» просит процесс службы пересобрать пул. */
+    const val MSG_SMART_POOL_PROXIES_UPDATED = 9
+
     /** Notification channel IDs and names. */
     // Use a new ID because Android does not let an app raise an existing channel's importance.
     const val RAY_NG_CHANNEL_ID = "CORE_M_CH_ID_V2"

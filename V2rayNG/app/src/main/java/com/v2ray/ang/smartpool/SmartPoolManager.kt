@@ -1,6 +1,7 @@
 package com.v2ray.ang.smartpool
 
 import android.content.Context
+import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.core.CoreConfigInboundBuilder
@@ -8,6 +9,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,14 @@ object SmartPoolManager {
      * остановке ядра; в остальных процессах и в JVM-тестах null — перезагрузка не выполняется.
      */
     var coreConfigReloader: (() -> Boolean)? = null
+    /**
+     * T15-D1 (отчёт 97): канал «обновление подписки → процесс службы». Пул и ядро живут в
+     * `:daemon`, поэтому в UI-процессе `balancer == null` и обновить пул на месте нельзя: запрос
+     * пересылается службе broadcast-сообщением. В JVM-тестах колбэк подменяется.
+     */
+    var poolUpdateRelay: ((List<ProfileItem>) -> Unit)? = { _ ->
+        MessageHelper.sendMsg2Service(AngApplication.application, AppConfig.MSG_SMART_POOL_PROXIES_UPDATED, "")
+    }
     private var radar: SmartRadarCapture? = null
     var activeProfile: ProfileItem? = null
     @Volatile var currentLeaderRemarks: String? = null
@@ -133,10 +143,26 @@ object SmartPoolManager {
         return candidates
     }
 
+    /**
+     * Точка входа обновления подписки (UI-процесс, `:bg`, тесты). Если в этом процессе пула нет,
+     * состав пересылается процессу службы через [poolUpdateRelay] — см. T15-D1.
+     */
     fun onProxiesUpdated() {
         val candidates = getValidPoolCandidates()
         if (candidates.isNotEmpty()) {
             applyPoolUpdate(candidates)
+        }
+    }
+
+    /**
+     * T15-D1 (отчёт 97): тот же расчёт состава, но со стороны процесса службы — запрос пришёл от
+     * [poolUpdateRelay] и пересылаться обратно не должен (иначе при незапущенном пуле в `:daemon`
+     * сообщение зациклилось бы на самом себе).
+     */
+    internal fun onProxiesUpdatedInService() {
+        val candidates = getValidPoolCandidates()
+        if (candidates.isNotEmpty()) {
+            applyPoolUpdateInternal(candidates, relay = false)
         }
     }
 
@@ -149,9 +175,26 @@ object SmartPoolManager {
      *
      * @return true, если состав пула изменился.
      */
-    fun applyPoolUpdate(candidates: List<ProfileItem>): Boolean {
-        val bal = balancer ?: return false
+    fun applyPoolUpdate(candidates: List<ProfileItem>): Boolean = applyPoolUpdateInternal(candidates, relay = true)
+
+    private fun applyPoolUpdateInternal(candidates: List<ProfileItem>, relay: Boolean): Boolean {
         if (candidates.isEmpty()) return false
+        val bal = balancer
+        if (bal == null) {
+            if (relay) {
+                LogUtil.i(
+                    SmartPoolConstants.TAG,
+                    "SmartPool: pool update requested outside the service process (cand=${candidates.size}) - forwarded to the service"
+                )
+                relayPoolUpdateToService(candidates)
+            } else {
+                LogUtil.i(
+                    SmartPoolConstants.TAG,
+                    "SmartPool: pool update skipped, no running pool in this process (cand=${candidates.size})"
+                )
+            }
+            return false
+        }
         val changed = bal.differentialUpdate(candidates)
         if (changed) {
             val reloader = coreConfigReloader
@@ -173,6 +216,13 @@ object SmartPoolManager {
             } catch (_: Throwable) {}
         }
         return changed
+    }
+
+    /** T15-D1 (отчёт 97): пересылка запроса на пересборку пула в процесс службы. */
+    private fun relayPoolUpdateToService(candidates: List<ProfileItem>) {
+        val relay = poolUpdateRelay ?: return
+        runCatching { relay(candidates) }
+            .onFailure { LogUtil.w(SmartPoolConstants.TAG, "SmartPool: pool update relay failed: ${it.javaClass.simpleName}") }
     }
 
     /**
